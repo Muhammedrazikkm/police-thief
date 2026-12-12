@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" fill="none">
+  <defs>
+    <linearGradient id="bgQueen" x1="0" y1="0" x2="200" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCE7F3"/>
+      <stop offset="100%" stop-color="#FBCFE8"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="220" rx="24" fill="url(#bgQueen)"/>
+  <circle cx="100" cy="105" r="74" fill="#DB2777" opacity="0.12"/>
+  <!-- Hair back -->
+  <path d="M58 90C54 130 62 158 100 162C138 158 146 130 142 90C138 62 120 50 100 50C80 50 62 62 58 90Z" fill="#1F2937"/>
+  <!-- Silk Saree / Royal Dress -->
+  <path d="M44 204C44 162 68 144 100 144C132 144 156 162 156 204H44Z" fill="#BE185D"/>
+  <path d="M60 154L138 204H112L52 168Z" fill="#FBBF24" opacity="0.9"/>
+  <!-- Necklace -->
+  <path d="M78 146Q100 164 122 146" stroke="#FDE047" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="100" cy="156" r="4" fill="#EC4899"/>
+  <!-- Face -->
+  <rect x="88" y="122" width="24" height="24" rx="10" fill="#E6A488"/>
+  <ellipse cx="100" cy="96" rx="31" ry="35" fill="#F2B89D"/>
+  <!-- Bindi & Smile -->
+  <circle cx="100" cy="82" r="3" fill="#BE123C"/>
+  <circle cx="87" cy="93" r="3.8" fill="#111827"/>
+  <circle cx="113" cy="93" r="3.8" fill="#111827"/>
+  <path d="M90 112Q100 119 110 112" stroke="#9D174D" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Tiara -->
+  <path d="M68 68L78 44L100 56L122 44L132 68H68Z" fill="#FBBF24" stroke="#92400E" stroke-width="2" stroke-linejoin="round"/>
+  <circle cx="100" cy="40" r="5" fill="#EC4899" stroke="#92400E" stroke-width="1.5"/>
+  <circle cx="65" cy="104" r="5" fill="#FBBF24"/>
+  <circle cx="135" cy="104" r="5" fill="#FBBF24"/>
+</svg>

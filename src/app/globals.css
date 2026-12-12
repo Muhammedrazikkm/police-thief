@@ -1,0 +1,225 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+nextjs-portal {
+  display: none !important;
+}
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --font-display: 'Fraunces', 'Georgia', Cambria, serif;
+    --font-handwriting: 'Caveat', 'Segoe Print', 'Bradley Hand', cursive;
+    --font-malayalam: 'Noto Sans Malayalam', 'Nirmala UI', 'Kartika', 'Manjari', sans-serif;
+  }
+
+  :root,
+  [data-theme='modern'] {
+    --background: 222 47% 7%;
+    --foreground: 45 30% 96%;
+    --card: 222 41% 12%;
+    --card-foreground: 45 30% 96%;
+    --popover: 222 41% 12%;
+    --popover-foreground: 45 30% 96%;
+    --primary: 38 92% 50%;
+    --primary-foreground: 222 47% 9%;
+    --secondary: 217 33% 19%;
+    --secondary-foreground: 45 25% 94%;
+    --muted: 217 33% 17%;
+    --muted-foreground: 215 20% 70%;
+    --accent: 160 84% 39%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 217 30% 23%;
+    --input: 217 30% 21%;
+    --ring: 38 92% 50%;
+    --radius: 0.9rem;
+  }
+
+  [data-theme='classroom'] {
+    --background: 34 45% 92%;
+    --foreground: 24 38% 15%;
+    --card: 38 56% 97%;
+    --card-foreground: 24 38% 15%;
+    --popover: 38 56% 97%;
+    --popover-foreground: 24 38% 15%;
+    --primary: 28 76% 42%;
+    --primary-foreground: 40 60% 98%;
+    --secondary: 35 35% 84%;
+    --secondary-foreground: 24 38% 15%;
+    --muted: 35 32% 86%;
+    --muted-foreground: 24 22% 40%;
+    --accent: 145 55% 36%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 65% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 32 30% 75%;
+    --input: 32 30% 78%;
+    --ring: 28 76% 42%;
+    --radius: 0.85rem;
+  }
+
+  [data-theme='notebook'] {
+    --background: 46 55% 96%;
+    --foreground: 222 45% 18%;
+    --card: 48 65% 99%;
+    --card-foreground: 222 45% 18%;
+    --popover: 48 65% 99%;
+    --popover-foreground: 222 45% 18%;
+    --primary: 221 83% 48%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 35% 90%;
+    --secondary-foreground: 222 45% 18%;
+    --muted: 45 30% 90%;
+    --muted-foreground: 220 18% 42%;
+    --accent: 158 64% 38%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 82%;
+    --input: 214 32% 84%;
+    --ring: 221 83% 48%;
+    --radius: 0.75rem;
+  }
+
+  [data-theme='kerala'] {
+    --background: 8 45% 12%;
+    --foreground: 42 50% 95%;
+    --card: 10 38% 17%;
+    --card-foreground: 42 50% 95%;
+    --popover: 10 38% 17%;
+    --popover-foreground: 42 50% 95%;
+    --primary: 43 96% 48%;
+    --primary-foreground: 12 45% 12%;
+    --secondary: 145 35% 22%;
+    --secondary-foreground: 42 50% 95%;
+    --muted: 10 30% 23%;
+    --muted-foreground: 32 25% 74%;
+    --accent: 145 63% 42%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 74% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 14 28% 28%;
+    --input: 14 28% 26%;
+    --ring: 43 96% 48%;
+    --radius: 0.9rem;
+  }
+
+  [data-theme='palace'] {
+    --background: 332 45% 11%;
+    --foreground: 45 65% 95%;
+    --card: 334 38% 16%;
+    --card-foreground: 45 65% 95%;
+    --popover: 334 38% 16%;
+    --popover-foreground: 45 65% 95%;
+    --primary: 43 92% 52%;
+    --primary-foreground: 332 50% 12%;
+    --secondary: 158 52% 20%;
+    --secondary-foreground: 45 65% 95%;
+    --muted: 334 28% 22%;
+    --muted-foreground: 40 25% 75%;
+    --accent: 158 64% 40%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 54%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 42 35% 30%;
+    --input: 334 28% 24%;
+    --ring: 43 92% 52%;
+    --radius: 0.9rem;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased min-h-screen;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* Theme table surfaces */
+.theme-table-modern {
+  background: radial-gradient(circle at 50% 35%, rgba(30, 58, 138, 0.55) 0%, rgba(15, 23, 42, 0.92) 70%);
+  box-shadow: inset 0 0 60px rgba(245, 158, 11, 0.08), 0 20px 50px rgba(0, 0, 0, 0.45);
+}
+
+.theme-table-classroom {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(120, 68, 30, 0.14) 0px,
+      rgba(120, 68, 30, 0.14) 24px,
+      rgba(148, 88, 42, 0.18) 24px,
+      rgba(148, 88, 42, 0.18) 48px
+    ),
+    linear-gradient(145deg, #7c4a26 0%, #9b643b 50%, #6f401f 100%);
+  color: #fef3c7;
+  box-shadow: inset 0 0 40px rgba(45, 22, 8, 0.45), 0 18px 40px rgba(72, 42, 18, 0.25);
+}
+
+.theme-table-notebook {
+  background-color: #fffdf5;
+  background-image:
+    linear-gradient(90deg, transparent 52px, rgba(239, 68, 68, 0.35) 52px, rgba(239, 68, 68, 0.35) 54px, transparent 54px),
+    repeating-linear-gradient(180deg, transparent 0px, transparent 31px, rgba(59, 130, 246, 0.18) 31px, rgba(59, 130, 246, 0.18) 32px);
+  box-shadow: 0 16px 40px rgba(30, 41, 59, 0.12);
+}
+
+.theme-table-kerala {
+  background:
+    radial-gradient(circle at 50% 40%, rgba(153, 27, 27, 0.65) 0%, rgba(69, 10, 10, 0.94) 75%);
+  box-shadow: inset 0 0 50px rgba(234, 179, 8, 0.1), 0 20px 45px rgba(0, 0, 0, 0.45);
+}
+
+.theme-table-palace {
+  background:
+    radial-gradient(circle at 50% 35%, rgba(6, 78, 59, 0.65) 0%, rgba(59, 7, 34, 0.92) 78%);
+  box-shadow: inset 0 0 60px rgba(251, 191, 36, 0.12), 0 20px 50px rgba(0, 0, 0, 0.5);
+}
+
+/* Folded paper chit styling */
+.paper-chit-surface {
+  background: linear-gradient(135deg, #fffdf4 0%, #f7ecd1 55%, #edd9b0 100%);
+  box-shadow:
+    0 6px 14px rgba(15, 23, 42, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -2px 6px rgba(180, 130, 60, 0.22);
+}
+
+.paper-chit-crease {
+  background: linear-gradient(
+    to bottom right,
+    rgba(160, 120, 60, 0.04) 48%,
+    rgba(140, 95, 40, 0.18) 50%,
+    rgba(255, 255, 255, 0.55) 52%
+  );
+}
+
+/* Reduced motion support */
+.reduced-motion *,
+.reduced-motion *::before,
+.reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

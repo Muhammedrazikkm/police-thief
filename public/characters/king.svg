@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" fill="none">
+  <defs>
+    <linearGradient id="bgKing" x1="0" y1="0" x2="200" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF3C7"/>
+      <stop offset="100%" stop-color="#FDE68A"/>
+    </linearGradient>
+    <linearGradient id="goldKing" x1="40" y1="20" x2="160" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#B45309"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="220" rx="24" fill="url(#bgKing)"/>
+  <circle cx="100" cy="105" r="74" fill="#F59E0B" opacity="0.14"/>
+  <!-- Royal robe -->
+  <path d="M42 204C42 162 66 144 100 144C134 144 158 162 158 204H42Z" fill="#991B1B"/>
+  <path d="M74 146L100 184L126 146" fill="#FBBF24"/>
+  <path d="M84 146L100 174L116 146" fill="#FEF3C7"/>
+  <!-- Neck & Face -->
+  <rect x="86" y="122" width="28" height="26" rx="10" fill="#D97757"/>
+  <ellipse cx="100" cy="96" rx="34" ry="38" fill="#E89C7B"/>
+  <!-- Beard & Royal Mustache -->
+  <path d="M68 102C68 124 82 136 100 136C118 136 132 124 132 102C126 112 114 118 100 118C86 118 74 112 68 102Z" fill="#1F2937"/>
+  <path d="M80 105C88 100 96 105 100 108C104 105 112 100 120 105C114 111 106 112 100 110C94 112 86 111 80 105Z" fill="#111827"/>
+  <!-- Eyes & Brows -->
+  <circle cx="86" cy="90" r="4" fill="#111827"/>
+  <circle cx="114" cy="90" r="4" fill="#111827"/>
+  <path d="M78 82Q86 78 93 82" stroke="#111827" stroke-width="3" stroke-linecap="round"/>
+  <path d="M107 82Q114 78 122 82" stroke="#111827" stroke-width="3" stroke-linecap="round"/>
+  <!-- Golden Crown -->
+  <path d="M62 70L54 34L80 52L100 22L120 52L146 34L138 70H62Z" fill="url(#goldKing)" stroke="#78350F" stroke-width="2.5" stroke-linejoin="round"/>
+  <rect x="60" y="66" width="80" height="12" rx="5" fill="#D97706" stroke="#78350F" stroke-width="2"/>
+  <circle cx="100" cy="48" r="5" fill="#DC2626"/>
+  <circle cx="76" cy="56" r="4" fill="#2563EB"/>
+  <circle cx="124" cy="56" r="4" fill="#059669"/>
+</svg>

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" fill="none">
+  <defs>
+    <linearGradient id="bgSol" x1="0" y1="0" x2="200" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D1FAE5"/>
+      <stop offset="100%" stop-color="#A7F3D0"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="220" rx="24" fill="url(#bgSol)"/>
+  <circle cx="100" cy="105" r="74" fill="#059669" opacity="0.14"/>
+  <!-- Spear -->
+  <line x1="154" y1="28" x2="154" y2="204" stroke="#78350F" stroke-width="5" stroke-linecap="round"/>
+  <path d="M154 16L164 38H144L154 16Z" fill="#94A3B8" stroke="#334155" stroke-width="2"/>
+  <!-- Tunic -->
+  <path d="M46 204C48 164 70 146 100 146C130 146 152 164 154 204H46Z" fill="#065F46"/>
+  <path d="M74 146L126 204" stroke="#F59E0B" stroke-width="6"/>
+  <!-- Face -->
+  <rect x="88" y="122" width="24" height="24" rx="8" fill="#DC9A78"/>
+  <ellipse cx="100" cy="96" rx="30" ry="34" fill="#E8AC8B"/>
+  <circle cx="87" cy="94" r="3.8" fill="#111827"/>
+  <circle cx="113" cy="94" r="3.8" fill="#111827"/>
+  <path d="M88 112H112" stroke="#7C2D12" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Helmet -->
+  <path d="M66 80C66 54 80 40 100 40C120 40 134 54 134 80H66Z" fill="#64748B" stroke="#334155" stroke-width="2.5"/>
+  <rect x="64" y="74" width="72" height="9" rx="4" fill="#334155"/>
+</svg>

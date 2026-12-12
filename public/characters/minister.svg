@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" fill="none">
+  <defs>
+    <linearGradient id="bgMin" x1="0" y1="0" x2="200" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EDE9FE"/>
+      <stop offset="100%" stop-color="#DDD6FE"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="220" rx="24" fill="url(#bgMin)"/>
+  <circle cx="100" cy="105" r="74" fill="#7C3AED" opacity="0.12"/>
+  <!-- Robe -->
+  <path d="M44 204C44 164 68 145 100 145C132 145 156 164 156 204H44Z" fill="#5B21B6"/>
+  <path d="M84 146H116L108 204H92L84 146Z" fill="#F59E0B"/>
+  <!-- Face -->
+  <rect x="88" y="122" width="24" height="25" rx="10" fill="#DDA080"/>
+  <ellipse cx="100" cy="96" rx="31" ry="34" fill="#E8B092"/>
+  <!-- Spectacles & Wise Smile -->
+  <circle cx="86" cy="94" r="9" stroke="#312E81" stroke-width="2.5" fill="#FFFFFF" fill-opacity="0.35"/>
+  <circle cx="114" cy="94" r="9" stroke="#312E81" stroke-width="2.5" fill="#FFFFFF" fill-opacity="0.35"/>
+  <line x1="95" y1="94" x2="105" y2="94" stroke="#312E81" stroke-width="2.5"/>
+  <circle cx="86" cy="94" r="3" fill="#111827"/>
+  <circle cx="114" cy="94" r="3" fill="#111827"/>
+  <path d="M90 113Q100 118 110 113" stroke="#78350F" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Royal Turban -->
+  <path d="M62 76C62 46 80 34 100 34C120 34 138 46 138 76C124 68 112 66 100 66C88 66 76 68 62 76Z" fill="#7C3AED" stroke="#4C1D95" stroke-width="2"/>
+  <path d="M70 58Q100 44 130 58" stroke="#FBBF24" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="100" cy="48" r="5" fill="#F59E0B"/>
+  <!-- Scroll in hand -->
+  <rect x="134" y="148" width="18" height="42" rx="6" transform="rotate(14 134 148)" fill="#FEF3C7" stroke="#B45309" stroke-width="2"/>
+</svg>

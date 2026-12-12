@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" fill="none">
+  <defs>
+    <linearGradient id="bgPol" x1="0" y1="0" x2="200" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#DBEAFE"/>
+      <stop offset="100%" stop-color="#BFDBFE"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="220" rx="24" fill="url(#bgPol)"/>
+  <circle cx="100" cy="105" r="74" fill="#2563EB" opacity="0.16"/>
+  <!-- Khaki / Navy Police Uniform -->
+  <path d="M42 204C44 162 68 144 100 144C132 144 156 162 158 204H42Z" fill="#1E3A8A"/>
+  <rect x="62" y="146" width="16" height="8" rx="3" fill="#FBBF24"/>
+  <rect x="122" y="146" width="16" height="8" rx="3" fill="#FBBF24"/>
+  <!-- Badge -->
+  <path d="M120 164L126 172L134 173L128 179L130 187L120 183L110 187L112 179L106 173L114 172L120 164Z" fill="#FBBF24" stroke="#92400E" stroke-width="1.5"/>
+  <!-- Face -->
+  <rect x="88" y="122" width="24" height="24" rx="8" fill="#D99876"/>
+  <ellipse cx="100" cy="96" rx="31" ry="34" fill="#E6AC8C"/>
+  <!-- Aviator Sunglasses & Mustache -->
+  <rect x="73" y="84" width="22" height="14" rx="5" fill="#0F172A" stroke="#FBBF24" stroke-width="1.5"/>
+  <rect x="105" y="84" width="22" height="14" rx="5" fill="#0F172A" stroke="#FBBF24" stroke-width="1.5"/>
+  <line x1="95" y1="89" x2="105" y2="89" stroke="#FBBF24" stroke-width="2"/>
+  <path d="M84 109C92 104 108 104 116 109" stroke="#111827" stroke-width="4" stroke-linecap="round"/>
+  <!-- Police Peak Cap -->
+  <path d="M62 66L72 34H128L138 66H62Z" fill="#1D4ED8" stroke="#1E3A8A" stroke-width="2"/>
+  <path d="M60 66H140L132 76H68L60 66Z" fill="#0F172A"/>
+  <circle cx="100" cy="50" r="7" fill="#FBBF24"/>
+</svg>

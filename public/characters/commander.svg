@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" fill="none">
+  <defs>
+    <linearGradient id="bgCmd" x1="0" y1="0" x2="200" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFEDD5"/>
+      <stop offset="100%" stop-color="#FED7AA"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="220" rx="24" fill="url(#bgCmd)"/>
+  <circle cx="100" cy="105" r="74" fill="#EA580C" opacity="0.14"/>
+  <!-- Armor -->
+  <path d="M40 204C42 162 66 144 100 144C134 144 158 162 160 204H40Z" fill="#9A3412"/>
+  <path d="M58 152L100 176L142 152" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+  <!-- Face -->
+  <rect x="87" y="122" width="26" height="24" rx="8" fill="#D58E6B"/>
+  <ellipse cx="100" cy="96" rx="32" ry="34" fill="#E09E7E"/>
+  <!-- Determined Brows & Mustache -->
+  <path d="M78 84L94 88" stroke="#111827" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M122 84L106 88" stroke="#111827" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="86" cy="94" r="3.8" fill="#111827"/>
+  <circle cx="114" cy="94" r="3.8" fill="#111827"/>
+  <path d="M84 108C92 103 108 103 116 108" stroke="#1F2937" stroke-width="4" stroke-linecap="round"/>
+  <!-- Plumed Helmet -->
+  <path d="M95 20C106 16 116 26 112 40H88C84 28 88 22 95 20Z" fill="#DC2626"/>
+  <path d="M64 78C64 52 80 38 100 38C120 38 136 52 136 78H64Z" fill="#475569" stroke="#1E293B" stroke-width="2.5"/>
+  <rect x="96" y="42" width="8" height="36" rx="3" fill="#FBBF24"/>
+  <!-- Shield -->
+  <path d="M136 144H168V172C168 188 152 198 152 198C152 198 136 188 136 172V144Z" fill="#EA580C" stroke="#FBBF24" stroke-width="3"/>
+</svg>

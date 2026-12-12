@@ -1,0 +1,364 @@
+{
+  "app": {
+    "title": "Police & Kallan",
+    "subtitle": "The Nostalgic Paper Chit Game",
+    "tagline": "Pick a Chit. Catch the Thief. Relive Your Childhood.",
+    "shortName": "Police & Kallan"
+  },
+  "nav": {
+    "home": "Home",
+    "play": "Play",
+    "characters": "Characters",
+    "rules": "How to Play",
+    "history": "History",
+    "statistics": "Statistics",
+    "leaderboard": "Leaderboard",
+    "achievements": "Achievements",
+    "settings": "Settings",
+    "about": "About",
+    "privacy": "Privacy"
+  },
+  "home": {
+    "playNow": "Play Now",
+    "continueGame": "Continue Saved Game",
+    "continueSubtitle": "Round {{current}} of {{total}} • {{players}} Players",
+    "singlePlayer": "Single Player",
+    "singleDesc": "Challenge 2 to 7 clever computer opponents offline.",
+    "multiplayer": "Local Multiplayer",
+    "multiDesc": "Pass and play on one device with 3 to 8 friends.",
+    "mixedMode": "Mixed Party",
+    "mixedDesc": "Combine 3+ human friends with computer players.",
+    "quickStats": "Nostalgic Paper-Chit Classic",
+    "feature1Title": "Folded Paper Chits",
+    "feature1Desc": "Crypto-fair shuffling & crisp unfolding animations.",
+    "feature2Title": "3 to 8 Players",
+    "feature2Desc": "Dynamic roles from King to Kallan across 4–16 rounds.",
+    "feature3Title": "100% Offline PWA",
+    "feature3Desc": "No login, no server required. Play anywhere anytime."
+  },
+  "modes": {
+    "title": "Choose Game Mode",
+    "subtitle": "Pick how you want to play Police & Kallan today.",
+    "offlineAvailable": "Offline Ready",
+    "onlineUnavailable": "Signaling Required",
+    "configure": "Configure & Play",
+    "single": {
+      "name": "Single Player",
+      "desc": "1 Human vs 2–7 Computer Players with unique personalities.",
+      "players": "3–8 Total Players"
+    },
+    "local": {
+      "name": "Local Pass & Play",
+      "desc": "3–8 Human Players sharing one device with privacy screens.",
+      "players": "3–8 Human Players"
+    },
+    "mixed": {
+      "name": "Mixed Multiplayer",
+      "desc": "3–7 Human Players teamed up with Computer opponents (up to 8 total).",
+      "players": "3+ Humans + Bots"
+    },
+    "online": {
+      "name": "Online Rooms",
+      "desc": "Private room codes via WebRTC signaling (requires signaling server).",
+      "players": "3–8 Players Online"
+    }
+  },
+  "setup": {
+    "title": "Game Setup",
+    "stepOf": "Step {{step}} of {{total}}",
+    "step1": "Game Mode",
+    "step2": "Participants",
+    "step3": "Players & Avatars",
+    "step4": "Rounds & Characters",
+    "step5": "Preferences",
+    "step6": "Review & Start",
+    "humanPlayers": "Human Players",
+    "computerPlayers": "Computer Players",
+    "totalParticipants": "Total Participants",
+    "roundsLabel": "Number of Rounds (4–16)",
+    "quickSelect": "Quick Select",
+    "customRounds": "Custom Rounds",
+    "activeCharacters": "Active Characters",
+    "customCharacterToggle": "Customize Characters",
+    "mandatoryNote": "Police and Thief are mandatory and cannot be removed.",
+    "characterMismatch": "Select exactly {{count}} characters (currently {{selected}}).",
+    "playerNamePlaceholder": "Enter player name",
+    "personality": "Personality",
+    "selectProfile": "Saved Profile (Optional)",
+    "guestPlayer": "Guest Player",
+    "guessingTimer": "Guessing Timer",
+    "timerOff": "No Timer",
+    "timerSeconds": "{{seconds}}s",
+    "summary": "Configuration Summary",
+    "startGame": "Start Game",
+    "next": "Next",
+    "back": "Back",
+    "nameUniqueError": "Each player must have a unique non-empty name."
+  },
+  "characters": {
+    "galleryTitle": "Character Gallery",
+    "gallerySubtitle": "Meet the 8 iconic paper-chit roles from Kerala childhood memories.",
+    "points": "{{points}} pts",
+    "conditional": "100 or 0 pts",
+    "fixedRule": "Always earns {{points}} points per round",
+    "policeRule": "Earns 100 pts if Thief is caught, 0 pts if wrong",
+    "thiefRule": "Earns 100 pts if escaped, 0 pts if caught",
+    "king": {
+      "name": "King",
+      "description": "The supreme ruler of the court, carrying the highest fixed reward."
+    },
+    "queen": {
+      "name": "Queen",
+      "description": "Royal grace and wisdom, second only to the King in points."
+    },
+    "minister": {
+      "name": "Minister",
+      "description": "The sharp-witted royal advisor guiding the kingdom."
+    },
+    "commander": {
+      "name": "Commander",
+      "description": "Leader of the royal guard, fearless and strategic."
+    },
+    "soldier": {
+      "name": "Soldier",
+      "description": "Steadfast defender keeping watch over the palace gates."
+    },
+    "merchant": {
+      "name": "Merchant",
+      "description": "Clever trader bringing wealth and humor to the court."
+    },
+    "police": {
+      "name": "Police",
+      "description": "Publicly revealed after chits are picked. Must catch the Thief in one guess!"
+    },
+    "thief": {
+      "name": "Thief",
+      "description": "The sneaky Kallan! Stay calm and blend in to escape with 100 points."
+    }
+  },
+  "game": {
+    "roundOf": "Round {{current}} of {{total}}",
+    "playersCount": "{{count}} Players",
+    "remainingRounds": "{{count}} rounds left",
+    "leader": "Leader",
+    "yourTurn": "YOUR TURN",
+    "computerTurn": "BOT TURN",
+    "pickChitTitle": "Choose a folded paper chit",
+    "pickChitSubtitle": "Your character will be revealed privately.",
+    "remainingChits": "{{count}} chits remaining",
+    "shufflingTitle": "Shuffling Paper Chits...",
+    "shufflingSubtitle": "Folding and mixing chits fairly across the table.",
+    "startRound": "Shuffle Chits",
+    "roundIntroTitle": "Ready for Round {{round}}",
+    "roundIntroSubtitle": "All {{count}} chits will be freshly shuffled.",
+    "privacyTitle": "Pass the device to {{name}}",
+    "privacyWarning": "Only {{name}} should look at the screen!",
+    "privacyReady": "I am {{name}}, Ready to Pick",
+    "privacyRevealReady": "I am {{name}}, Show My Chit",
+    "privateRevealTitle": "Your Secret Character",
+    "hideCharacter": "Hide Character & Continue",
+    "policeAnnounceTitle": "Police Revealed!",
+    "policeAnnounceSubtitle": "{{name}} is the Police for Round {{round}}!",
+    "beginGuessing": "Begin Guessing",
+    "guessingTitle": "Catch the Thief!",
+    "guessingSubtitle": "{{name}} (Police) must identify the Thief among {{count}} suspects.",
+    "chanceLabel": "Random odds: {{percent}}%",
+    "confirmGuess": "Confirm Guess",
+    "selectSuspectPrompt": "Tap a suspect card to accuse them",
+    "computerThinking": "{{name}} is examining the suspects...",
+    "caughtTitle": "Thief Caught! The Police earns 100 points.",
+    "escapedTitle": "The Thief Escaped! The Thief earns 100 points.",
+    "policeGuessed": "Police guessed: {{name}}",
+    "actualThief": "Actual Thief: {{name}}",
+    "viewRoundResults": "View Round Scores",
+    "roundResultsTitle": "Round {{round}} Results",
+    "nextRound": "Next Round",
+    "finishGame": "See Final Results",
+    "pause": "Pause",
+    "resume": "Resume Game",
+    "pausedTitle": "Game Paused",
+    "restartGame": "Restart Game",
+    "abandonGame": "Abandon Game",
+    "confirmAbandon": "Abandon the current game? Progress in unfinished rounds will be lost.",
+    "confirmRestart": "Restart from Round 1 with the same players?",
+    "scoreboard": "Scoreboard",
+    "liveScores": "Live Standings",
+    "matrix": "Round Matrix",
+    "chart": "Progression",
+    "tabConflictWarning": "This game was updated in another browser tab. Reload to sync cleanly."
+  },
+  "results": {
+    "title": "Game Completed!",
+    "winner": "Champion",
+    "jointWinners": "Joint Champions",
+    "podium": "Top Podium",
+    "finalRankings": "Final Standings",
+    "policeAccuracy": "Police Accuracy",
+    "thiefEscapes": "Thief Escapes",
+    "achievementsUnlocked": "Achievements Unlocked!",
+    "playAgain": "Play Again (Same Setup)",
+    "newGame": "New Game Setup",
+    "shareResults": "Share Results",
+    "copied": "Results copied to clipboard!",
+    "returnHome": "Return Home",
+    "noResults": "No completed game results found yet."
+  },
+  "history": {
+    "title": "Game History",
+    "subtitle": "Review past matches, round-by-round scores, and export records.",
+    "searchPlaceholder": "Search by player name...",
+    "allModes": "All Modes",
+    "exportJson": "Export JSON",
+    "exportCsv": "Export CSV",
+    "clearAll": "Clear All History",
+    "confirmClear": "Delete all saved game history? This cannot be undone.",
+    "empty": "No completed games recorded yet. Play a game to see it here!",
+    "viewDetails": "View Details",
+    "deleteEntry": "Delete"
+  },
+  "statistics": {
+    "title": "Player Statistics",
+    "subtitle": "Detailed lifetime performance metrics stored locally on your device.",
+    "gamesPlayed": "Games Played",
+    "gamesWon": "Games Won",
+    "winRate": "Win Rate",
+    "lifetimePoints": "Lifetime Points",
+    "avgPerRound": "Avg Pts / Round",
+    "highestScore": "Highest Game Score",
+    "policeAccuracy": "Police Accuracy",
+    "thiefEscapeRate": "Thief Escape Rate",
+    "charDistribution": "Character Distribution",
+    "recentTrend": "Recent Avg Points / Round",
+    "createProfile": "Create Local Profile",
+    "profileName": "Profile Name",
+    "noProfiles": "Create a local player profile or play a game to track personal statistics."
+  },
+  "leaderboard": {
+    "title": "Device Leaderboard",
+    "subtitle": "Local rankings across saved profiles on this device (not a global server leaderboard).",
+    "sortBy": "Sort By",
+    "wins": "Total Wins",
+    "points": "Lifetime Points",
+    "avgRound": "Avg Pts / Round",
+    "highScore": "Highest Score",
+    "accuracy": "Police Accuracy",
+    "escapeRate": "Thief Escape Rate",
+    "games": "Games Played"
+  },
+  "achievements": {
+    "title": "Achievements",
+    "subtitle": "Unlock childhood milestones as you master Police & Kallan.",
+    "unlocked": "Unlocked",
+    "locked": "Locked",
+    "items": {
+      "first_game": {
+        "title": "First Game",
+        "description": "Complete your first game of Police & Kallan."
+      },
+      "first_victory": {
+        "title": "First Victory",
+        "description": "Win a completed game as a human player."
+      },
+      "catch_master": {
+        "title": "Catch Master",
+        "description": "Correctly identify the Thief 10 times as Police."
+      },
+      "escape_artist": {
+        "title": "Escape Artist",
+        "description": "Escape 10 times when assigned the Thief."
+      },
+      "royal_luck": {
+        "title": "Royal Luck",
+        "description": "Draw the King character in 3 consecutive rounds."
+      },
+      "full_house": {
+        "title": "Full House",
+        "description": "Complete a full 8-player game."
+      },
+      "marathon_player": {
+        "title": "Marathon Player",
+        "description": "Complete a 16-round endurance game."
+      },
+      "perfect_police": {
+        "title": "Perfect Police",
+        "description": "Achieve 100% Police accuracy with at least 3 Police turns in one game."
+      },
+      "veteran": {
+        "title": "Veteran",
+        "description": "Complete 50 games."
+      },
+      "childhood_champion": {
+        "title": "Childhood Champion",
+        "description": "Win 20 games."
+      }
+    }
+  },
+  "themes": {
+    "modern": {
+      "name": "Modern Gaming",
+      "description": "Deep navy table with gold highlights and sleek glowing cards."
+    },
+    "classroom": {
+      "name": "Nostalgic Classroom",
+      "description": "Warm wooden school desk with classic folded paper chits."
+    },
+    "notebook": {
+      "name": "School Notebook",
+      "description": "Ruled paper pages with pencil-style score tables."
+    },
+    "kerala": {
+      "name": "Kerala Childhood",
+      "description": "Earthy red-oxide courtyard warmth with traditional accents."
+    },
+    "palace": {
+      "name": "Royal Palace",
+      "description": "Maroon, emerald, and antique gold regal court."
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "subtitle": "Customize language, visual theme, audio, and gameplay defaults.",
+    "language": "Language",
+    "theme": "Game Theme",
+    "audio": "Audio & Sound",
+    "soundEffects": "Sound Effects",
+    "backgroundMusic": "Background Music",
+    "sfxVolume": "SFX Volume",
+    "musicVolume": "Music Volume",
+    "accessibility": "Motion & Speed",
+    "reducedMotion": "Reduced Motion",
+    "computerSpeed": "Computer Turn Speed",
+    "defaults": "Default Game Options",
+    "customScoring": "Custom Scoring Rules",
+    "nonStandardWarning": "Non-Standard Rules Active: Custom point values differ from classic Police & Kallan rules.",
+    "restoreStandard": "Restore Classic Scoring",
+    "dataManagement": "Data Management",
+    "resetPrefs": "Reset Preferences",
+    "clearHistory": "Clear Game History",
+    "clearProfiles": "Clear Local Profiles"
+  },
+  "rules": {
+    "title": "How to Play Police & Kallan",
+    "subtitle": "Classic Raja Mantri Chor Sipahi / Police & Kallan rules made simple."
+  },
+  "common": {
+    "loading": "Loading...",
+    "save": "Save",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "close": "Close",
+    "delete": "Delete",
+    "reset": "Reset",
+    "human": "Human",
+    "bot": "Bot",
+    "rank": "Rank",
+    "player": "Player",
+    "round": "Round",
+    "score": "Score",
+    "total": "Total",
+    "character": "Character",
+    "points": "Points",
+    "installApp": "Install App",
+    "offlineBanner": "You are offline — all local game modes continue working seamlessly."
+  }
+}

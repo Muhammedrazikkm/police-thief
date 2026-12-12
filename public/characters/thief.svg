@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" fill="none">
+  <defs>
+    <linearGradient id="bgThief" x1="0" y1="0" x2="200" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEE2E2"/>
+      <stop offset="100%" stop-color="#FECACA"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="220" rx="24" fill="url(#bgThief)"/>
+  <circle cx="100" cy="105" r="74" fill="#DC2626" opacity="0.14"/>
+  <!-- Striped Shirt -->
+  <path d="M44 204C46 164 68 146 100 146C132 146 154 164 156 204H44Z" fill="#1F2937"/>
+  <path d="M54 166H146" stroke="#F3F4F6" stroke-width="6"/>
+  <path d="M48 184H152" stroke="#F3F4F6" stroke-width="6"/>
+  <!-- Face -->
+  <rect x="88" y="122" width="24" height="24" rx="8" fill="#DAA080"/>
+  <ellipse cx="100" cy="96" rx="31" ry="34" fill="#E6B294"/>
+  <!-- Domino Thief Mask -->
+  <path d="M68 85C76 79 92 81 100 86C108 81 124 79 132 85V101C122 106 108 104 100 99C92 104 78 106 68 101V85Z" fill="#111827"/>
+  <circle cx="85" cy="93" r="4" fill="#FFFFFF"/>
+  <circle cx="115" cy="93" r="4" fill="#FFFFFF"/>
+  <circle cx="86" cy="93" r="2" fill="#111827"/>
+  <circle cx="116" cy="93" r="2" fill="#111827"/>
+  <!-- Mischievous Grin -->
+  <path d="M88 113Q102 120 113 111" stroke="#7F1D1D" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Beanie -->
+  <path d="M68 74C68 48 82 36 100 36C118 36 132 48 132 74H68Z" fill="#B91C1C"/>
+  <rect x="65" y="68" width="70" height="10" rx="5" fill="#991B1B"/>
+  <!-- Loot Sack -->
+  <circle cx="152" cy="176" r="18" fill="#B45309" stroke="#78350F" stroke-width="2"/>
+  <path d="M144 158L152 164L160 158" stroke="#FDE68A" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
