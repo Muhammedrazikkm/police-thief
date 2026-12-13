@@ -9,10 +9,13 @@ import {
   Award,
   Check,
   Crown,
+  Download,
   Home,
+  MessageCircle,
   Play,
   RotateCcw,
   Share2,
+  Sparkles,
   Trophy,
 } from 'lucide-react';
 import { ACHIEVEMENTS } from '@/constants/achievements';
@@ -23,7 +26,12 @@ import { useGameStore } from '@/stores/use-game-store';
 import { useSettingsStore } from '@/stores/use-settings-store';
 import type { GameResult } from '@/types/game';
 import { generateId } from '@/utils/id';
+import {
+  buildWinnerShareText,
+  generateWinnerCardBlob,
+} from '@/utils/share-winner';
 import { PlayerAvatar } from '@/components/game/PlayerAvatar';
+import { WinnerFireworks } from '@/components/game/WinnerFireworks';
 import { AppShell } from '@/components/layout/AppShell';
 import { ScoreboardPanel } from '@/components/scoreboard/ScoreboardPanel';
 import { Badge } from '@/components/ui/badge';
@@ -41,6 +49,9 @@ export default function ResultsPage() {
 
   const [fallbackResult, setFallbackResult] = useState<GameResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [fireworkBurstKey, setFireworkBurstKey] = useState(0);
 
   const result = lastCompletedResult ?? fallbackResult;
 
@@ -54,19 +65,30 @@ export default function ResultsPage() {
     }
   }, [lastCompletedResult]);
 
+  const triggerConfetti = () => {
+    if (reducedMotion) return;
+    try {
+      void confetti({
+        particleCount: 70,
+        spread: 85,
+        origin: { x: 0.25, y: 0.55 },
+      });
+      void confetti({
+        particleCount: 70,
+        spread: 85,
+        origin: { x: 0.75, y: 0.55 },
+      });
+    } catch {
+      // ignore in headless / restricted environments
+    }
+  };
+
   useEffect(() => {
     if (result && !reducedMotion) {
-      try {
-        void confetti({
-          particleCount: 80,
-          spread: 70,
-          origin: { y: 0.6 },
-        });
-      } catch {
-        // ignore in headless / restricted environments
-      }
+      triggerConfetti();
     }
-  }, [result?.gameId, reducedMotion, result]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result?.gameId, reducedMotion]);
 
   useEffect(() => {
     if (result?.config.gameMode !== 'online') return;
@@ -117,67 +139,154 @@ export default function ResultsPage() {
     router.push('/game');
   };
 
-  const handleShare = async () => {
-    const lines = [
-      `Police & Kallan (${result.roundHistory.length} rounds)`,
-      `Winner(s): ${winners.map((w) => `${w.playerName} (${w.totalScore} pts)`).join(', ')}`,
-      ...result.finalRankings.map(
-        (r) => `#${r.rank} ${r.playerName}: ${r.totalScore} pts`
-      ),
-    ];
-    const text = lines.join('\n');
+  const downloadBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadCard = async () => {
+    setSharing(true);
     try {
-      if (navigator.share) {
-        await navigator.share({ title: 'Police & Kallan Results', text });
-      } else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
+      const blob = await generateWinnerCardBlob(result);
+      if (blob) {
+        downloadBlob(blob, 'police-kallan-winner.png');
+        setShareNotice('Winner poster downloaded!');
+        setTimeout(() => setShareNotice(null), 3000);
       }
-    } catch {
-      // ignore cancel
+    } finally {
+      setSharing(false);
     }
   };
 
+  const handleShare = async () => {
+    const text = buildWinnerShareText(result);
+    setSharing(true);
+    try {
+      const blob = await generateWinnerCardBlob(result);
+      const imageFile = blob
+        ? new File([blob], 'police-kallan-winner.png', { type: 'image/png' })
+        : null;
+
+      if (
+        imageFile &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [imageFile] })
+      ) {
+        await navigator.share({
+          title: 'Police & Kallan Champion!',
+          text,
+          files: [imageFile],
+        });
+        return;
+      }
+
+      if (typeof navigator.share === 'function') {
+        await navigator.share({
+          title: 'Police & Kallan Champion!',
+          text,
+          url: window.location.origin,
+        });
+        return;
+      }
+
+      if (blob) {
+        downloadBlob(blob, 'police-kallan-winner.png');
+      }
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        setCopied(true);
+        setShareNotice('Winner card saved & summary copied to clipboard!');
+        setTimeout(() => {
+          setCopied(false);
+          setShareNotice(null);
+        }, 3000);
+      }
+    } catch {
+      // ignore user share cancel
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(
+    buildWinnerShareText(result)
+  )}`;
+
   return (
     <AppShell>
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-8">
+      <WinnerFireworks enabled={!reducedMotion} burstKey={fireworkBurstKey} />
+      <div className="relative z-10 mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-8">
         {/* Celebration Banner */}
-        <section className="rounded-3xl border-2 border-amber-500/40 bg-gradient-to-br from-amber-500/15 via-card to-emerald-500/10 p-6 sm:p-10 text-center shadow-xl space-y-4">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/20 text-amber-400 shadow">
+        <section className="relative overflow-hidden rounded-3xl border-2 border-amber-500/50 bg-gradient-to-br from-amber-500/20 via-card/90 to-emerald-500/15 p-6 sm:p-10 text-center shadow-2xl backdrop-blur-sm space-y-5">
+          <div className="flex items-center justify-center gap-2">
+            <Badge variant="warning" className="px-3 py-1">
+              {result.roundHistory.length} Rounds • {result.players.length} Players
+            </Badge>
+            {!reducedMotion && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2.5 text-xs text-amber-300"
+                onClick={() => {
+                  setFireworkBurstKey((k) => k + 1);
+                  triggerConfetti();
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Fireworks</span>
+              </Button>
+            )}
+          </div>
+
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/25 text-amber-400 shadow-lg ring-2 ring-amber-400/40">
             <Trophy className="h-9 w-9" />
           </div>
-          <Badge variant="warning" className="px-3 py-1">
-            {result.roundHistory.length} Rounds • {result.players.length} Players
-          </Badge>
+
           <h1 className="font-display text-3xl sm:text-5xl font-extrabold">
             {t('results.title')}
           </h1>
-          <div className="space-y-1">
+
+          <div className="space-y-3">
             <p className="text-xs font-bold uppercase tracking-widest text-amber-400">
               {isJoint ? t('results.jointWinners') : t('results.winner')}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-4">
               {winners.map((w) => (
                 <div
                   key={w.playerId}
-                  className="inline-flex items-center gap-2.5 rounded-2xl border border-amber-400/50 bg-card/90 px-4 py-2 shadow"
+                  className="inline-flex flex-col sm:flex-row items-center gap-3 rounded-3xl border-2 border-amber-400/70 bg-card/95 px-6 py-4 shadow-xl"
                 >
-                  <PlayerAvatar avatarId={w.avatar} name={w.playerName} size="sm" />
-                  <span className="font-display text-xl font-extrabold">
-                    {w.playerName}
-                  </span>
-                  <Crown className="h-5 w-5 text-amber-400" />
-                  <span className="font-bold text-primary tabular-nums">
-                    {w.totalScore} pts
-                  </span>
+                  <PlayerAvatar avatarId={w.avatar} name={w.playerName} size="lg" />
+                  <div className="text-center sm:text-left">
+                    <div className="flex items-center justify-center sm:justify-start gap-2">
+                      <span className="font-display text-2xl sm:text-3xl font-extrabold">
+                        {w.playerName}
+                      </span>
+                      <Crown className="h-6 w-6 text-amber-400 shrink-0" />
+                    </div>
+                    <div className="font-bold text-lg text-emerald-400 tabular-nums">
+                      {w.totalScore} pts
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
+          {shareNotice && (
+            <p className="text-xs font-semibold text-emerald-400">{shareNotice}</p>
+          )}
+
           {/* Action Buttons */}
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-3">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             {canPlayAgain && (
               <Button size="lg" variant="emerald" onClick={() => void handlePlayAgain()}>
                 <RotateCcw className="h-4 w-4" />
@@ -190,10 +299,30 @@ export default function ResultsPage() {
                 <span>{t('results.newGame')}</span>
               </Button>
             </Link>
-            <Button size="lg" variant="outline" onClick={() => void handleShare()}>
+            <Button
+              size="lg"
+              variant="outline"
+              disabled={sharing}
+              onClick={() => void handleShare()}
+            >
               {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Share2 className="h-4 w-4" />}
               <span>{copied ? t('results.copied') : t('results.shareResults')}</span>
             </Button>
+            <Button
+              size="lg"
+              variant="outline"
+              disabled={sharing}
+              onClick={() => void handleDownloadCard()}
+            >
+              <Download className="h-4 w-4" />
+              <span>Save Card</span>
+            </Button>
+            <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">
+              <Button size="lg" variant="outline" className="border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10">
+                <MessageCircle className="h-4 w-4" />
+                <span>WhatsApp</span>
+              </Button>
+            </a>
             <Link href="/">
               <Button size="lg" variant="ghost">
                 <Home className="h-4 w-4" />
