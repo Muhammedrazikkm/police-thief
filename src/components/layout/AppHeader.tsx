@@ -16,7 +16,6 @@ import {
   Menu,
   Settings,
   Shield,
-  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -64,7 +63,6 @@ export function AppHeader() {
     { href: '/rules', label: t('nav.rules'), icon: BookOpen },
     { href: '/history', label: t('nav.history'), icon: History },
     { href: '/statistics', label: t('nav.statistics'), icon: BarChart3 },
-    { href: '/leaderboard', label: t('nav.leaderboard'), icon: Trophy },
     { href: '/achievements', label: t('nav.achievements'), icon: Award },
     { href: '/settings', label: t('nav.settings'), icon: Settings },
   ];
