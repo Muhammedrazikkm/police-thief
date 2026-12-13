@@ -356,7 +356,7 @@ export default function OnlineMultiplayerPage() {
           </CardHeader>
 
           <CardContent className="space-y-5">
-            {showServerSettings && (
+            {/* {showServerSettings && (
               <div className="rounded-2xl border border-border bg-secondary/30 p-4 space-y-3">
                 <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Connection Mode
@@ -410,7 +410,7 @@ export default function OnlineMultiplayerPage() {
                   </p>
                 )}
               </div>
-            )}
+            )} */}
 
             {errorMsg && (
               <div
