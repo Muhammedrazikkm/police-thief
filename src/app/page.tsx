@@ -11,6 +11,7 @@ import {
   BookOpen,
   Bot,
   Gamepad2,
+  Globe,
   History,
   Play,
   Settings,
@@ -102,7 +103,18 @@ export default function HomePage() {
               </div>
 
               {/* Quick Mode Shortcuts */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <Link
+                  href="/play/online"
+                  className="group rounded-2xl border border-purple-500/35 bg-purple-500/10 p-3.5 hover:border-purple-400 transition-all"
+                >
+                  <div className="flex items-center gap-2 font-bold text-sm mb-1">
+                    <Globe className="h-4 w-4 text-purple-400" />
+                    <span>{t('modes.online.name')}</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t('modes.online.desc')}</p>
+                </Link>
+
                 <Link
                   href="/play/single"
                   className="group rounded-2xl border border-border bg-background/60 p-3.5 hover:border-primary/60 transition-all"
@@ -234,6 +246,46 @@ export default function HomePage() {
               </CardContent>
             </Card>
           </Link>
+        </section>
+
+        {/* SEO / Overview & FAQ */}
+        <section aria-labelledby="about-game-heading" className="rounded-3xl border border-border bg-card/50 p-6 sm:p-8 space-y-6">
+          <div className="space-y-2">
+            <h2 id="about-game-heading" className="font-display text-2xl font-extrabold">
+              Play Police &amp; Kallan (Raja Mantri Chor Sipahi) Online or Offline
+            </h2>
+            <p className="text-sm text-muted-foreground leading-relaxed max-w-4xl">
+              <strong>Police &amp; Kallan</strong> (also known as <strong>Police &amp; Thief</strong>,{' '}
+              <strong>Kallanum Policum</strong>, and <strong>Raja Mantri Chor Sipahi</strong>) brings
+              the nostalgic Indian and Kerala folded paper-chit game to browsers and phones. Draw secret
+              chits from King to Thief across 4–16 rounds, spot the sneaky Kallan, and play free with
+              friends online using a 6-digit room code or offline anytime.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+            <div className="rounded-2xl border border-border/70 bg-background/50 p-4 space-y-1.5">
+              <h3 className="font-bold">How Online Rooms Work</h3>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Create a private room to get a 6-digit code, share it with 2–7 friends, and pick chits
+                simultaneously on your own screens without anyone peeking.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-border/70 bg-background/50 p-4 space-y-1.5">
+              <h3 className="font-bold">Classic 8-Role Scoring</h3>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Includes King (1000 pts), Queen (900), Minister (800), Commander (700), Soldier (600),
+                Merchant (400), Police (100 or 0), and Thief / Kallan (100 or 0).
+              </p>
+            </div>
+            <div className="rounded-2xl border border-border/70 bg-background/50 p-4 space-y-1.5">
+              <h3 className="font-bold">English &amp; Malayalam</h3>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Switch languages anytime, choose from 5 nostalgic themes (Modern, Classroom, Notebook,
+                Kerala, Palace), and install as an offline PWA.
+              </p>
+            </div>
+          </div>
         </section>
       </div>
     </AppShell>

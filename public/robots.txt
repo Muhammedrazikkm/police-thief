@@ -1,5 +1,0 @@
-User-agent: *
-Allow: /
-Disallow: /game
-Disallow: /results
-Sitemap: /sitemap.xml
