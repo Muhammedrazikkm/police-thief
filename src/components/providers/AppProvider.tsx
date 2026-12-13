@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '@/locales/i18n';
+import { onlineTransport } from '@/services/multiplayer/online-service';
 import {
   getActiveGameKey,
   refreshTabSession,
@@ -65,7 +66,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
     }
 
+    const unsubscribeOnline = onlineTransport.subscribeEvents((event) => {
+      const store = useGameStore.getState();
+      if (event.type === 'game_state') {
+        store.applyOnlineGameState(event.state, event.result);
+      } else if (event.type === 'player_action') {
+        store.handleOnlinePlayerAction(event.fromPlayerId, event.action);
+      } else if (event.type === 'sync_requested' && onlineTransport.isHost()) {
+        if (store.game && store.game.config.gameMode === 'online') {
+          onlineTransport.syncGameState(
+            store.game,
+            store.lastCompletedResult,
+            event.playerId
+          );
+        }
+      }
+    });
+
+    const savedRoom = onlineTransport.getSavedRoomSession();
+    if (savedRoom && savedRoom.roomCode !== 'pending' && !onlineTransport.getCurrentRoom()) {
+      void onlineTransport
+        .joinRoom(savedRoom.roomCode, savedRoom.name, savedRoom.avatar)
+        .catch(() => {
+          // Room may have expired; ignore silent restore failure
+        });
+    }
+
     return () => {
+      unsubscribeOnline();
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('online', updateOnlineStatus);
       window.removeEventListener('offline', updateOnlineStatus);

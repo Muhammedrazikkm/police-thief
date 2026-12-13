@@ -40,7 +40,7 @@
     "title": "Choose Game Mode",
     "subtitle": "Pick how you want to play Police & Kallan today.",
     "offlineAvailable": "Offline Ready",
-    "onlineUnavailable": "Signaling Required",
+    "onlineUnavailable": "Online Rooms",
     "configure": "Configure & Play",
     "single": {
       "name": "Single Player",
@@ -59,7 +59,7 @@
     },
     "online": {
       "name": "Online Rooms",
-      "desc": "Private room codes via WebRTC signaling (requires signaling server).",
+      "desc": "Create or join private room codes to play across devices with friends.",
       "players": "3–8 Players Online"
     }
   },

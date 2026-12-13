@@ -4,7 +4,8 @@
   "private": true,
   "description": "Police & Kallan – The Nostalgic Paper Chit Game",
   "scripts": {
-    "dev": "node ./node_modules/next/dist/bin/next dev --turbopack",
+    "dev": "node ./scripts/dev.mjs",
+    "signaling": "node ./scripts/signaling-server.mjs",
     "build": "node ./node_modules/next/dist/bin/next build",
     "start": "node ./scripts/serve-out.mjs",
     "preview": "node ./scripts/serve-out.mjs",

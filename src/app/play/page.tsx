@@ -43,7 +43,7 @@ export default function PlayModeSelectionPage() {
       icon: Globe,
       accent: 'text-purple-400',
       offline: false,
-      available: Boolean(process.env.NEXT_PUBLIC_SIGNALING_URL),
+      available: true,
     },
   ] as const;
 

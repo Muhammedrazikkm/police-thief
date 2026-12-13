@@ -37,6 +37,7 @@ import {
 } from '@/engine/computer-engine';
 import { calculateGuessPercentage } from '@/engine/probability-engine';
 import { calculateRanksByScore } from '@/engine/ranking-engine';
+import { onlineTransport } from '@/services/multiplayer/online-service';
 import { useGameStore } from '@/stores/use-game-store';
 import { useSettingsStore } from '@/stores/use-settings-store';
 import { CharacterIllustration } from '@/components/characters/CharacterCard';
@@ -101,9 +102,10 @@ export function GameArena() {
     return () => window.clearTimeout(timer);
   }, [hasRestoredGame, dismissRestoredNotice]);
 
-  // Shuffling animation completion timer
+  // Shuffling animation completion timer (Host only in online mode)
   useEffect(() => {
     if (!game || game.currentPhase !== 'SHUFFLING') return;
+    if (game.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     const delay = settings.reducedMotion ? 180 : 1150;
     const timer = setTimeout(() => {
       finishRoundShuffle();
@@ -111,9 +113,10 @@ export function GameArena() {
     return () => clearTimeout(timer);
   }, [game?.currentPhase, game?.currentRound, settings.reducedMotion, finishRoundShuffle, game]);
 
-  // Computer player automatic chit pick
+  // Computer player automatic chit pick (Host only in online mode)
   useEffect(() => {
     if (!game || game.currentPhase !== 'CHIT_SELECTION' || !game.activeRound) return;
+    if (game.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     const round = game.activeRound;
     if (round.privacyReadyForPlayerId !== null || !round.currentPlayerId) return;
 
@@ -138,9 +141,10 @@ export function GameArena() {
     pickChit,
   ]);
 
-  // Computer Police automatic guess
+  // Computer Police automatic guess (Host only in online mode)
   useEffect(() => {
     if (!game || game.currentPhase !== 'GUESSING' || !game.activeRound) return;
+    if (game.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     const round = game.activeRound;
     if (round.guessConfirmed || !round.policePlayerId) return;
 
@@ -187,17 +191,20 @@ export function GameArena() {
       return;
     }
 
+    const canAutoSubmit = game.config.gameMode !== 'online' || onlineTransport.isHost();
     setTimerLeft(game.config.guessingTimerSeconds);
     const interval = setInterval(() => {
       setTimerLeft((prev) => {
         if (prev === null) return null;
         if (prev <= 1) {
           clearInterval(interval);
-          const suspectIds = game.players
-            .filter((p) => p.id !== round.policePlayerId)
-            .map((p) => p.id);
-          const fallbackId = round.selectedSuspectId ?? chooseComputerSuspect(suspectIds);
-          submitPoliceGuess(fallbackId);
+          if (canAutoSubmit) {
+            const suspectIds = game.players
+              .filter((p) => p.id !== round.policePlayerId)
+              .map((p) => p.id);
+            const fallbackId = round.selectedSuspectId ?? chooseComputerSuspect(suspectIds);
+            submitPoliceGuess(fallbackId);
+          }
           return 0;
         }
         return prev - 1;
@@ -268,6 +275,10 @@ export function GameArena() {
   const activeTheme = GAME_THEMES[settings.theme] ?? GAME_THEMES.modern;
   const round = game.activeRound;
   const currentPhase = game.currentPhase;
+  const isOnline = game.config.gameMode === 'online';
+  const localPlayerId = isOnline ? onlineTransport.getLocalPlayerId() : null;
+  const isHost = !isOnline || onlineTransport.isHost();
+  const onlineRoom = isOnline ? onlineTransport.getCurrentRoom() : null;
 
   const isPolicePublic =
     currentPhase === 'POLICE_ANNOUNCEMENT' ||
@@ -283,6 +294,13 @@ export function GameArena() {
     ? game.players.find((p) => p.id === round.policePlayerId) ?? null
     : null;
 
+  const canPickChit =
+    currentTurnPlayer?.playerType === 'human' &&
+    (!isOnline || currentTurnPlayer.id === localPlayerId);
+  const canPoliceAct =
+    policePlayer?.playerType === 'human' &&
+    (!isOnline || policePlayer.id === localPlayerId);
+
   const remainingChitsCount = round
     ? round.shuffledChits.filter((c) => c.selectedByPlayerId === null).length
     : 0;
@@ -293,6 +311,7 @@ export function GameArena() {
     if (lockRef.current || !round?.currentPlayerId) return;
     const actor = game.players.find((p) => p.id === round.currentPlayerId);
     if (!actor || actor.playerType !== 'human') return;
+    if (isOnline && actor.id !== localPlayerId) return;
     lockRef.current = true;
     pickChit(actor.id, chitId);
   };
@@ -305,6 +324,11 @@ export function GameArena() {
           <span className="font-display text-sm sm:text-base font-extrabold tracking-wide text-primary uppercase">
             {t('app.title')}
           </span>
+          {isOnline && onlineRoom && (
+            <Badge variant="secondary" className="font-mono font-bold">
+              Room {onlineRoom.roomCode}
+            </Badge>
+          )}
           <Badge variant="secondary" className="font-bold">
             {t('game.roundOf', {
               current: game.currentRound,
@@ -335,16 +359,28 @@ export function GameArena() {
             <BarChart2 className="h-4 w-4" />
             <span>{t('game.scoreboard')}</span>
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={pauseActiveGame}
-            disabled={currentPhase === 'PAUSED'}
-          >
-            <Pause className="h-4 w-4" />
-            <span className="hidden sm:inline">{t('game.pause')}</span>
-          </Button>
+          {isHost ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={pauseActiveGame}
+              disabled={currentPhase === 'PAUSED'}
+            >
+              <Pause className="h-4 w-4" />
+              <span className="hidden sm:inline">{t('game.pause')}</span>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmAction('abandon')}
+            >
+              <XCircle className="h-4 w-4" />
+              <span className="hidden sm:inline">Leave</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -378,7 +414,11 @@ export function GameArena() {
               const isCurrentTurn =
                 currentPhase === 'CHIT_SELECTION' && round?.currentPlayerId === player.id;
               const isPolice = revealedPoliceId === player.id;
-              const hasPicked = Boolean(round?.characterAssignments[player.id]);
+              const hasPicked = Boolean(
+                round?.shuffledChits.some((c) => c.selectedByPlayerId === player.id) ||
+                  round?.characterAssignments[player.id]
+              );
+              const isMe = isOnline && player.id === localPlayerId;
               return (
                 <div
                   key={player.id}
@@ -400,7 +440,10 @@ export function GameArena() {
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1">
-                      <span className="truncate text-xs font-bold">{player.name}</span>
+                      <span className="truncate text-xs font-bold">
+                        {player.name}
+                        {isMe ? ' (You)' : ''}
+                      </span>
                       {player.playerType === 'computer' && (
                         <Bot className="h-3 w-3 shrink-0 text-muted-foreground" />
                       )}
@@ -455,10 +498,16 @@ export function GameArena() {
                   <p className="text-sm opacity-80">
                     {t('game.roundIntroSubtitle', { count: game.players.length })}
                   </p>
-                  <Button size="lg" onClick={startRoundShuffle} className="shadow-xl">
-                    <Sparkles className="h-4 w-4" />
-                    <span>{t('game.startRound')}</span>
-                  </Button>
+                  {isHost ? (
+                    <Button size="lg" onClick={startRoundShuffle} className="shadow-xl">
+                      <Sparkles className="h-4 w-4" />
+                      <span>{t('game.startRound')}</span>
+                    </Button>
+                  ) : (
+                    <Badge variant="outline" className="border-white/30 px-4 py-2 text-xs">
+                      Waiting for Host to start Round {game.currentRound}...
+                    </Badge>
+                  )}
                 </motion.div>
               )}
 
@@ -535,18 +584,24 @@ export function GameArena() {
                       <div className="space-y-1.5">
                         <Badge
                           variant={
-                            currentTurnPlayer?.playerType === 'human'
+                            canPickChit
                               ? 'default'
                               : 'secondary'
                           }
                           className="px-3 py-1 uppercase tracking-wider"
                         >
-                          {currentTurnPlayer?.playerType === 'human'
-                            ? `${t('game.yourTurn')}: ${currentTurnPlayer.name}`
-                            : `${t('game.computerTurn')}: ${currentTurnPlayer?.name ?? ''}`}
+                          {isOnline
+                            ? canPickChit
+                              ? `${t('game.yourTurn')}: ${currentTurnPlayer?.name ?? ''}`
+                              : `Waiting for ${currentTurnPlayer?.name ?? ''}`
+                            : currentTurnPlayer?.playerType === 'human'
+                              ? `${t('game.yourTurn')}: ${currentTurnPlayer.name}`
+                              : `${t('game.computerTurn')}: ${currentTurnPlayer?.name ?? ''}`}
                         </Badge>
                         <h2 className="font-display text-2xl sm:text-3xl font-extrabold">
-                          {t('game.pickChitTitle')}
+                          {isOnline && !canPickChit
+                            ? `${currentTurnPlayer?.name ?? 'Player'} is picking a chit...`
+                            : t('game.pickChitTitle')}
                         </h2>
                         <p className="text-xs sm:text-sm opacity-80">
                           {currentTurnPlayer?.playerType === 'computer' && botLine
@@ -567,7 +622,7 @@ export function GameArena() {
                               key={chit.chitId}
                               chit={chit}
                               index={idx}
-                              selectable={currentTurnPlayer?.playerType === 'human'}
+                              selectable={canPickChit}
                               selectedByName={pickedBy}
                               onSelect={handleChitClick}
                             />
@@ -588,7 +643,24 @@ export function GameArena() {
                   exit={{ opacity: 0, scale: 0.94 }}
                   className="mx-auto w-full max-w-sm"
                 >
-                  {round.privacyReadyForPlayerId === round.activeRevealPlayerId ? (
+                  {isOnline && round.activeRevealPlayerId !== localPlayerId ? (
+                    (() => {
+                      const revealPlayer = game.players.find(
+                        (p) => p.id === round.activeRevealPlayerId
+                      );
+                      return (
+                        <div className="rounded-3xl border border-white/20 bg-slate-950/85 p-6 text-white shadow-2xl space-y-3">
+                          <EyeOff className="mx-auto h-9 w-9 text-amber-400" />
+                          <h2 className="font-display text-xl font-extrabold">
+                            Secret Chit Reveal
+                          </h2>
+                          <p className="text-sm text-slate-300">
+                            Waiting for {revealPlayer?.name ?? 'player'} to check their secret character...
+                          </p>
+                        </div>
+                      );
+                    })()
+                  ) : round.privacyReadyForPlayerId === round.activeRevealPlayerId ? (
                     (() => {
                       const target = game.players.find(
                         (p) => p.id === round.activeRevealPlayerId
@@ -703,10 +775,16 @@ export function GameArena() {
                       })}
                     </p>
                   </div>
-                  <Button size="lg" onClick={enterGuessingPhase}>
-                    <Swords className="h-4 w-4" />
-                    <span>{t('game.beginGuessing')}</span>
-                  </Button>
+                  {isHost || (isOnline && policePlayer.id === localPlayerId) ? (
+                    <Button size="lg" onClick={enterGuessingPhase}>
+                      <Swords className="h-4 w-4" />
+                      <span>{t('game.beginGuessing')}</span>
+                    </Button>
+                  ) : (
+                    <Badge variant="outline" className="border-white/30 px-4 py-2 text-xs">
+                      Waiting for {policePlayer.name} or Host to begin guessing...
+                    </Badge>
+                  )}
                 </motion.div>
               )}
 
@@ -742,10 +820,12 @@ export function GameArena() {
                     <p className="text-xs sm:text-sm opacity-85">
                       {policePlayer.playerType === 'computer'
                         ? t('game.computerThinking', { name: policePlayer.name })
-                        : t('game.guessingSubtitle', {
-                            name: policePlayer.name,
-                            count: game.players.length - 1,
-                          })}
+                        : isOnline && !canPoliceAct
+                          ? `Waiting for ${policePlayer.name} (Police) to pick the Thief...`
+                          : t('game.guessingSubtitle', {
+                              name: policePlayer.name,
+                              count: game.players.length - 1,
+                            })}
                     </p>
                     {policePlayer.playerType === 'computer' && botLine && (
                       <p className="text-xs italic text-amber-300">&ldquo;{botLine}&rdquo;</p>
@@ -761,7 +841,7 @@ export function GameArena() {
                           <button
                             key={suspect.id}
                             type="button"
-                            disabled={policePlayer.playerType === 'computer' || round.guessConfirmed}
+                            disabled={!canPoliceAct || round.guessConfirmed}
                             onClick={() => highlightSuspect(suspect.id)}
                             className={cn(
                               'flex flex-col items-center gap-2 rounded-2xl border-2 p-3 transition-all min-h-[112px]',
@@ -786,7 +866,7 @@ export function GameArena() {
                       })}
                   </div>
 
-                  {policePlayer.playerType === 'human' && (
+                  {canPoliceAct ? (
                     <div>
                       <Button
                         size="lg"
@@ -801,6 +881,13 @@ export function GameArena() {
                         </span>
                       </Button>
                     </div>
+                  ) : (
+                    isOnline &&
+                    policePlayer.playerType === 'human' && (
+                      <Badge variant="outline" className="border-white/30 px-4 py-2 text-xs">
+                        {policePlayer.name} is making the guess...
+                      </Badge>
+                    )
                   )}
                 </motion.div>
               )}
@@ -894,10 +981,16 @@ export function GameArena() {
                           })}
                         </div>
 
-                        <Button size="lg" onClick={finalizeRoundScores}>
-                          <Trophy className="h-4 w-4" />
-                          <span>{t('game.viewRoundResults')}</span>
-                        </Button>
+                        {isHost ? (
+                          <Button size="lg" onClick={finalizeRoundScores}>
+                            <Trophy className="h-4 w-4" />
+                            <span>{t('game.viewRoundResults')}</span>
+                          </Button>
+                        ) : (
+                          <Badge variant="outline" className="border-white/30 px-4 py-2 text-xs">
+                            Waiting for Host to show round results...
+                          </Badge>
+                        )}
                       </>
                     );
                   })()}
@@ -976,14 +1069,20 @@ export function GameArena() {
                     </div>
                   </div>
 
-                  <Button size="lg" variant="emerald" onClick={() => void proceedNextRoundOrFinish()}>
-                    <Play className="h-4 w-4" />
-                    <span>
-                      {game.currentRound < game.config.totalRounds
-                        ? t('game.nextRound')
-                        : t('game.finishGame')}
-                    </span>
-                  </Button>
+                  {isHost ? (
+                    <Button size="lg" variant="emerald" onClick={() => void proceedNextRoundOrFinish()}>
+                      <Play className="h-4 w-4" />
+                      <span>
+                        {game.currentRound < game.config.totalRounds
+                          ? t('game.nextRound')
+                          : t('game.finishGame')}
+                      </span>
+                    </Button>
+                  ) : (
+                    <Badge variant="outline" className="border-white/30 px-4 py-2 text-xs">
+                      Waiting for Host to continue...
+                    </Badge>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>

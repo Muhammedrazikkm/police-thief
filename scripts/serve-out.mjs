@@ -1,9 +1,11 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRoomRelay } from './ws-server-lib.mjs';
 
 const OUT_DIR = path.resolve(process.cwd(), 'out');
 const PORT = Number(process.env.PORT || 3000);
+const relay = createRoomRelay();
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -61,6 +63,10 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(filePath).pipe(res);
 });
 
+server.on('upgrade', (req, socket, head) => {
+  relay.handleUpgrade(req, socket, head);
+});
+
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Police & Kallan running at http://localhost:${PORT}`);
+  console.log(`Police & Kallan running at http://localhost:${PORT} (WebSocket /ws enabled)`);
 });

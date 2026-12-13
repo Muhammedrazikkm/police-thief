@@ -23,6 +23,10 @@ import {
 } from '@/engine/statistics-engine';
 import { audioManager } from '@/services/audio/audio-manager';
 import {
+  onlineTransport,
+  type OnlinePlayerAction,
+} from '@/services/multiplayer/online-service';
+import {
   getAllGameResults,
   getAllProfiles,
   getAllUnlockedAchievements,
@@ -73,6 +77,18 @@ interface GameStoreState {
   proceedNextRoundOrFinish: () => Promise<void>;
   pauseActiveGame: () => void;
   resumeActiveGame: () => void;
+  applyOnlineGameState: (state: GameState, result?: GameResult | null) => void;
+  handleOnlinePlayerAction: (fromPlayerId: string, action: OnlinePlayerAction) => void;
+}
+
+function persistOrSyncGame(next: GameState, result?: GameResult | null): boolean {
+  if (next.config.gameMode === 'online') {
+    if (onlineTransport.isHost()) {
+      onlineTransport.syncGameState(next, result);
+    }
+    return true;
+  }
+  return saveActiveGameState(next);
 }
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
@@ -97,7 +113,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   startNewGame: (config, players) => {
     try {
       const nextGame = createNewGame(config, players);
-      if (!saveActiveGameState(nextGame)) {
+      if (!persistOrSyncGame(nextGame)) {
         set({ errorMessage: 'Unable to save the active game. Check browser storage and retry.' });
         return;
       }
@@ -116,13 +132,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   restartCurrentGame: () => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     const freshConfig: GameConfig = {
       ...current.config,
       gameId: generateId('game'),
     };
     const freshPlayers = current.players.map((p) => ({ ...p, totalScore: 0 }));
     const restarted = createNewGame(freshConfig, freshPlayers);
-    if (!saveActiveGameState(restarted)) {
+    if (!persistOrSyncGame(restarted)) {
       set({ errorMessage: 'Unable to save the restarted game. Check browser storage and retry.' });
       return;
     }
@@ -136,6 +153,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   abandonCurrentGame: () => {
+    const current = get().game;
+    if (current?.config.gameMode === 'online') {
+      void onlineTransport.leaveRoom();
+      set({
+        game: null,
+        hasRestoredGame: false,
+        errorMessage: null,
+      });
+      return;
+    }
     if (!clearActiveGameState()) {
       set({ errorMessage: 'Unable to clear the active game. Check browser storage and retry.' });
       return;
@@ -162,10 +189,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   startRoundShuffle: () => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     try {
       const next = beginShuffling(current);
       audioManager.playSfx('shuffle');
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save game progress. Check browser storage and retry.' });
         return;
       }
@@ -178,9 +206,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   finishRoundShuffle: () => {
     const current = get().game;
     if (!current || current.currentPhase !== 'SHUFFLING') return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     try {
       const next = completeShuffling(current);
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save game progress. Check browser storage and retry.' });
         return;
       }
@@ -195,7 +224,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!current) return;
     const next = confirmPrivacyReady(current, playerId);
     audioManager.playSfx('click');
-    if (!saveActiveGameState(next)) {
+    if (!persistOrSyncGame(next)) {
       set({ errorMessage: 'Unable to save game progress. Check browser storage and retry.' });
       return;
     }
@@ -205,6 +234,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   pickChit: (playerId, chitId) => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) {
+      void onlineTransport.sendAction({ type: 'PICK_CHIT', chitId }).catch((err) => {
+        set({ errorMessage: err instanceof Error ? err.message : 'Unable to send pick' });
+      });
+      return;
+    }
     try {
       const next = selectChit(current, playerId, chitId);
       const actor = current.players.find((p) => p.id === playerId);
@@ -212,7 +247,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (next.currentPhase === 'POLICE_ANNOUNCEMENT') {
         audioManager.playSfx('police');
       }
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save game progress. Check browser storage and retry.' });
         return;
       }
@@ -225,13 +260,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   hideRevealAndAdvance: (playerId) => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) {
+      void onlineTransport.sendAction({ type: 'HIDE_REVEAL' }).catch((err) => {
+        set({ errorMessage: err instanceof Error ? err.message : 'Unable to advance' });
+      });
+      return;
+    }
     try {
       const next = hidePrivateReveal(current, playerId);
       audioManager.playSfx('click');
       if (next.currentPhase === 'POLICE_ANNOUNCEMENT') {
         audioManager.playSfx('police');
       }
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save game progress. Check browser storage and retry.' });
         return;
       }
@@ -244,10 +285,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   enterGuessingPhase: () => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) {
+      void onlineTransport.sendAction({ type: 'ENTER_GUESSING' }).catch((err) => {
+        set({ errorMessage: err instanceof Error ? err.message : 'Unable to start guessing' });
+      });
+      return;
+    }
     try {
       const next = proceedToGuessing(current);
       audioManager.playSfx('click');
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save game progress. Check browser storage and retry.' });
         return;
       }
@@ -260,10 +307,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   highlightSuspect: (suspectId) => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) {
+      void onlineTransport.sendAction({ type: 'HIGHLIGHT_SUSPECT', suspectId }).catch((err) => {
+        set({ errorMessage: err instanceof Error ? err.message : 'Unable to select suspect' });
+      });
+      return;
+    }
     try {
       const next = selectSuspect(current, suspectId);
       audioManager.playSfx('select');
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save game progress. Check browser storage and retry.' });
         return;
       }
@@ -276,6 +329,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   submitPoliceGuess: (suspectIdOverride) => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) {
+      void onlineTransport
+        .sendAction({ type: 'SUBMIT_GUESS', suspectId: suspectIdOverride })
+        .catch((err) => {
+          set({ errorMessage: err instanceof Error ? err.message : 'Unable to submit guess' });
+        });
+      return;
+    }
     try {
       const next = confirmPoliceGuess(current, suspectIdOverride);
       audioManager.playSfx('confirm');
@@ -289,7 +350,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           audioManager.playSfx(isCorrect ? 'caught' : 'escaped');
         }, 280);
       }
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save game progress. Check browser storage and retry.' });
         return;
       }
@@ -302,10 +363,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   finalizeRoundScores: () => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     try {
       const next = finalizeCurrentRound(current);
       audioManager.playSfx('score');
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save round scores. Check browser storage and retry.' });
         return;
       }
@@ -318,6 +380,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   proceedNextRoundOrFinish: async () => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     try {
       const next = advanceAfterRoundResults(current);
       if (next.currentPhase === 'GAME_COMPLETED') {
@@ -363,7 +426,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         });
         const achievementSaveFailed =
           !(await saveUnlockedAchievements(newlyUnlocked));
-        const activeSaveCleared = clearActiveGameState();
+        const activeSaveCleared =
+          next.config.gameMode === 'online' ? true : clearActiveGameState();
+
+        persistOrSyncGame(next, result);
 
         set({
           game: next,
@@ -378,7 +444,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         });
       } else {
         audioManager.playSfx('click');
-        if (!saveActiveGameState(next)) {
+        if (!persistOrSyncGame(next)) {
           set({ errorMessage: 'Unable to save the next round. Check browser storage and retry.' });
           return;
         }
@@ -392,9 +458,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   pauseActiveGame: () => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     try {
       const next = pauseGame(current);
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save pause state. Check browser storage and retry.' });
         return;
       }
@@ -407,15 +474,95 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   resumeActiveGame: () => {
     const current = get().game;
     if (!current) return;
+    if (current.config.gameMode === 'online' && !onlineTransport.isHost()) return;
     try {
       const next = resumeGame(current);
-      if (!saveActiveGameState(next)) {
+      if (!persistOrSyncGame(next)) {
         set({ errorMessage: 'Unable to save resumed state. Check browser storage and retry.' });
         return;
       }
       set({ game: next });
     } catch {
       // ignore
+    }
+  },
+
+  applyOnlineGameState: (nextState, result) => {
+    const prev = get().game;
+    const localId = onlineTransport.getLocalPlayerId();
+    if (prev?.currentPhase !== nextState.currentPhase) {
+      if (nextState.currentPhase === 'SHUFFLING') {
+        audioManager.playSfx('shuffle');
+      } else if (
+        nextState.currentPhase === 'PRIVATE_REVEAL' &&
+        nextState.activeRound?.activeRevealPlayerId === localId
+      ) {
+        audioManager.playSfx('unfold');
+      } else if (nextState.currentPhase === 'POLICE_ANNOUNCEMENT') {
+        audioManager.playSfx('police');
+      } else if (nextState.currentPhase === 'CHARACTER_REVEAL' && nextState.activeRound) {
+        const thiefId = Object.entries(nextState.activeRound.characterAssignments).find(
+          ([, c]) => c === 'thief'
+        )?.[0];
+        const isCorrect = thiefId === nextState.activeRound.selectedSuspectId;
+        audioManager.playSfx(isCorrect ? 'caught' : 'escaped');
+      } else if (nextState.currentPhase === 'ROUND_RESULTS') {
+        audioManager.playSfx('score');
+      } else if (nextState.currentPhase === 'GAME_COMPLETED') {
+        audioManager.playSfx('victory');
+      }
+    }
+
+    if (nextState.currentPhase === 'GAME_COMPLETED' && result) {
+      void saveGameResult(result);
+    }
+
+    set({
+      game: nextState,
+      lastCompletedResult: result ?? get().lastCompletedResult,
+      hasRestoredGame: false,
+      errorMessage: null,
+    });
+  },
+
+  handleOnlinePlayerAction: (fromPlayerId, action) => {
+    const current = get().game;
+    if (!current || current.config.gameMode !== 'online' || !onlineTransport.isHost()) {
+      return;
+    }
+    const round = current.activeRound;
+    if (!round) return;
+
+    switch (action.type) {
+      case 'PICK_CHIT':
+        if (current.currentPhase === 'CHIT_SELECTION' && round.currentPlayerId === fromPlayerId) {
+          get().pickChit(fromPlayerId, action.chitId);
+        }
+        return;
+      case 'HIDE_REVEAL':
+        if (current.currentPhase === 'PRIVATE_REVEAL' && round.activeRevealPlayerId === fromPlayerId) {
+          get().hideRevealAndAdvance(fromPlayerId);
+        }
+        return;
+      case 'ENTER_GUESSING':
+        if (
+          current.currentPhase === 'POLICE_ANNOUNCEMENT' &&
+          (round.policePlayerId === fromPlayerId ||
+            fromPlayerId === onlineTransport.getCurrentRoom()?.hostPlayerId)
+        ) {
+          get().enterGuessingPhase();
+        }
+        return;
+      case 'HIGHLIGHT_SUSPECT':
+        if (current.currentPhase === 'GUESSING' && round.policePlayerId === fromPlayerId) {
+          get().highlightSuspect(action.suspectId);
+        }
+        return;
+      case 'SUBMIT_GUESS':
+        if (current.currentPhase === 'GUESSING' && round.policePlayerId === fromPlayerId) {
+          get().submitPoliceGuess(action.suspectId);
+        }
+        return;
     }
   },
 }));

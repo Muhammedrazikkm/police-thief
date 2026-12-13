@@ -1,130 +1,718 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertCircle, ArrowLeft, Globe, Lock, Users } from 'lucide-react';
-import { onlineTransport } from '@/services/multiplayer/online-service';
+import { useRouter } from 'next/navigation';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Bot,
+  Check,
+  CheckCircle2,
+  Copy,
+  Crown,
+  Globe,
+  Link2,
+  Lock,
+  LogOut,
+  Play,
+  RefreshCw,
+  Server,
+  Users,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import {
+  AVATAR_OPTIONS,
+  COMPUTER_PERSONALITIES,
+  DEFAULT_COMPUTER_NAMES,
+} from '@/constants/avatars';
+import {
+  MAX_PARTICIPANTS,
+  MIN_PARTICIPANTS,
+  PARTICIPANT_CHARACTER_PRESETS,
+  ROUND_QUICK_OPTIONS,
+} from '@/constants/characters';
+import {
+  onlineTransport,
+  type OnlineConnectionStatus,
+  type OnlineRoomInfo,
+} from '@/services/multiplayer/online-service';
+import { useGameStore } from '@/stores/use-game-store';
+import { useSettingsStore } from '@/stores/use-settings-store';
+import type { GameConfig, Player } from '@/types/game';
+import { generateId } from '@/utils/id';
+import { PlayerAvatar } from '@/components/game/PlayerAvatar';
 import { AppShell } from '@/components/layout/AppShell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+
+const TIMER_OPTIONS: Array<{ label: string; value: number | null }> = [
+  { label: 'No Timer', value: null },
+  { label: '15s', value: 15 },
+  { label: '30s', value: 30 },
+  { label: '45s', value: 45 },
+  { label: '60s', value: 60 },
+];
 
 export default function OnlineMultiplayerPage() {
-  const [roomCode, setRoomCode] = useState('');
-  const [playerName, setPlayerName] = useState('');
+  const router = useRouter();
+  const startNewGame = useGameStore((s) => s.startNewGame);
+  const settings = useSettingsStore((s) => s.settings);
+
+  const [playerName, setPlayerName] = useState('Player');
+  const [selectedAvatar, setSelectedAvatar] = useState(AVATAR_OPTIONS[0]!.id);
+  const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [serverUrlInput, setServerUrlInput] = useState('');
+  const [showServerSettings, setShowServerSettings] = useState(false);
+
+  const [connStatus, setConnStatus] = useState<OnlineConnectionStatus>(() =>
+    onlineTransport.getStatus()
+  );
+  const [room, setRoom] = useState<OnlineRoomInfo | null>(() =>
+    onlineTransport.getCurrentRoom()
+  );
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
 
-  const isConfigured = onlineTransport.isConfigured;
+  const localPlayerId = useMemo(() => onlineTransport.getLocalPlayerId(), []);
+  const isHost = room ? room.hostPlayerId === localPlayerId : false;
 
-  const handleAction = async (type: 'create' | 'join') => {
-    try {
-      if (type === 'create') {
-        await onlineTransport.createRoom(playerName || 'Host', 'avatar-1');
-      } else {
-        await onlineTransport.joinRoom(roomCode, playerName || 'Guest', 'avatar-2');
+  useEffect(() => {
+    setServerUrlInput(onlineTransport.getServerUrl());
+    const params = new URLSearchParams(window.location.search);
+    const inviteRoom = params.get('room');
+    if (inviteRoom) {
+      setRoomCodeInput(inviteRoom.toUpperCase());
+    }
+
+    const unsub = onlineTransport.subscribeEvents((event) => {
+      if (event.type === 'status') {
+        setConnStatus(event.status);
+        if (event.error) {
+          setErrorMsg(event.error);
+        }
+      } else if (event.type === 'room_updated') {
+        setRoom(event.room);
+      } else if (event.type === 'game_started') {
+        setRoom(event.room);
+        router.push('/game');
+      } else if (event.type === 'game_state') {
+        router.push('/game');
+      } else if (event.type === 'error') {
+        setErrorMsg(event.message);
       }
-    } catch (err) {
-      setStatusMsg(
-        err instanceof Error
-          ? err.message
-          : 'Online signaling service is not configured.'
+    });
+
+    // Attempt silent connection on entry so status badge reflects live server reachability
+    if (onlineTransport.getStatus() === 'disconnected') {
+      void onlineTransport.connect().catch(() => {
+        // Error state already reflected via status event
+      });
+    }
+
+    return unsub;
+  }, [router]);
+
+  const handleCreateRoom = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setBusy(true);
+    try {
+      const joined = await onlineTransport.createRoom(
+        playerName.trim() || 'Host',
+        selectedAvatar,
+        {
+          totalRounds: settings.defaultRounds,
+          botCount: 0,
+          guessingTimerSeconds: settings.defaultGuessingTimerSeconds,
+        }
       );
+      setRoom(joined);
+      setStatusMsg(`Room ${joined.roomCode} created. Share the code with friends!`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to create room.');
+    } finally {
+      setBusy(false);
     }
   };
 
+  const handleJoinRoom = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setBusy(true);
+    try {
+      const joined = await onlineTransport.joinRoom(
+        roomCodeInput,
+        playerName.trim() || 'Guest',
+        selectedAvatar
+      );
+      setRoom(joined);
+      if (joined.status === 'in_progress') {
+        router.push('/game');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to join room.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLeaveRoom = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    await onlineTransport.leaveRoom();
+    setRoom(null);
+  };
+
+  const handleReconnect = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setBusy(true);
+    try {
+      await onlineTransport.connect(serverUrlInput);
+      setStatusMsg('Connected to multiplayer server.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Connection failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopy = async (kind: 'code' | 'link') => {
+    if (!room || !navigator.clipboard) return;
+    const text =
+      kind === 'code'
+        ? room.roomCode
+        : `${window.location.origin}/play/online?room=${encodeURIComponent(room.roomCode)}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedType(kind);
+      setTimeout(() => setCopiedType(null), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const humanCount = room?.players.length ?? 0;
+  const maxBots = Math.max(0, MAX_PARTICIPANTS - humanCount);
+  const effectiveBotCount = Math.min(room?.config.botCount ?? 0, maxBots);
+  const totalParticipants = humanCount + effectiveBotCount;
+  const allGuestsReady = room
+    ? room.players
+        .filter((p) => p.id !== room.hostPlayerId)
+        .every((p) => p.ready && p.connected)
+    : false;
+  const canStartMatch =
+    Boolean(room) &&
+    isHost &&
+    totalParticipants >= MIN_PARTICIPANTS &&
+    totalParticipants <= MAX_PARTICIPANTS &&
+    allGuestsReady;
+
+  const handleStartOnlineMatch = async () => {
+    if (!room || !canStartMatch) return;
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      const botPlayers: Player[] = Array.from({ length: effectiveBotCount }).map((_, idx) => ({
+        id: generateId('bot'),
+        profileId: null,
+        name: DEFAULT_COMPUTER_NAMES[idx] ?? `Bot ${idx + 1}`,
+        avatar: AVATAR_OPTIONS[(10 + idx) % AVATAR_OPTIONS.length]!.id,
+        playerType: 'computer',
+        computerPersonality: COMPUTER_PERSONALITIES[idx % COMPUTER_PERSONALITIES.length],
+        totalScore: 0,
+      }));
+
+      const humanPlayers: Player[] = room.players.map((p) => ({
+        id: p.id,
+        profileId: null,
+        name: p.name,
+        avatar: p.avatar,
+        playerType: 'human',
+        totalScore: 0,
+      }));
+
+      const allPlayers = [...humanPlayers, ...botPlayers];
+      const activeChars =
+        PARTICIPANT_CHARACTER_PRESETS[allPlayers.length] ??
+        PARTICIPANT_CHARACTER_PRESETS[8]!;
+
+      const config: GameConfig = {
+        gameId: generateId('game'),
+        gameMode: 'online',
+        humanPlayerCount: humanPlayers.length,
+        computerPlayerCount: botPlayers.length,
+        totalParticipants: allPlayers.length,
+        totalRounds: room.config.totalRounds,
+        activeCharacterIds: activeChars,
+        theme: settings.theme,
+        language: settings.language,
+        guessingTimerSeconds: room.config.guessingTimerSeconds,
+        scoringRules: settings.customScoringRules,
+      };
+
+      await onlineTransport.startGame();
+      startNewGame(config, allPlayers);
+      router.push('/game');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to start online match.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const meInRoom = room?.players.find((p) => p.id === localPlayerId);
+
   return (
     <AppShell>
-      <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 space-y-6">
-        <Link href="/play" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 space-y-6">
+        <Link
+          href="/play"
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+        >
           <ArrowLeft className="h-4 w-4" />
           <span>Back to Game Modes</span>
         </Link>
 
-        <Card className="border-2 border-amber-500/30">
+        <Card className="border-2 border-purple-500/30">
           <CardHeader>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <Globe className="h-6 w-6 text-purple-400" />
                 <CardTitle className="text-2xl">Online Multiplayer Rooms</CardTitle>
               </div>
-              <Badge variant={isConfigured ? 'success' : 'warning'}>
-                {isConfigured ? 'Signaling Connected' : 'Signaling Required'}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Badge
+                  variant={
+                    connStatus === 'connected'
+                      ? 'success'
+                      : connStatus === 'connecting'
+                        ? 'warning'
+                        : 'danger'
+                  }
+                >
+                  {connStatus === 'connected' ? (
+                    <Wifi className="h-3 w-3" />
+                  ) : (
+                    <WifiOff className="h-3 w-3" />
+                  )}
+                  <span>
+                    {connStatus === 'connected'
+                      ? 'Server Connected'
+                      : connStatus === 'connecting'
+                        ? 'Connecting...'
+                        : 'Server Disconnected'}
+                  </span>
+                </Badge>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setShowServerSettings((v) => !v)}
+                  title="Server Settings"
+                >
+                  <Server className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
             <CardDescription>
-              Extensible WebRTC room architecture (3–8 participants, private room codes, host-authoritative state).
+              Play with 3–8 friends across different devices using private room codes. Optional AI bots can fill empty seats.
             </CardDescription>
           </CardHeader>
 
           <CardContent className="space-y-5">
-            {!isConfigured && (
-              <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm space-y-2">
-                <div className="flex items-center gap-2 font-bold text-amber-300">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>Online Room Codes Currently Unavailable</span>
+            {showServerSettings && (
+              <div className="rounded-2xl border border-border bg-secondary/30 p-4 space-y-2.5">
+                <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Multiplayer Server URL (WebSocket)
                 </div>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Peer-to-peer WebRTC room-code multiplayer requires a signaling service URL via{' '}
-                  <code>NEXT_PUBLIC_SIGNALING_URL</code>. Offline modes (Single Player, Local Pass &amp; Play, and Mixed Party) work 100% locally without any server or internet connection.
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Input
+                    value={serverUrlInput}
+                    onChange={(e) => setServerUrlInput(e.target.value)}
+                    placeholder="ws://localhost:3001"
+                    className="font-mono text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void handleReconnect()}
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    <span>Connect</span>
+                  </Button>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Runs automatically with <code>npm run dev</code> on port 3001 or{' '}
+                  <code>npm start</code> on <code>/ws</code>. Friends on the same Wi-Fi can join using your local IP.
                 </p>
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 opacity-75">
-              <div className="rounded-2xl border border-border p-4 space-y-3">
-                <h3 className="font-bold flex items-center gap-2 text-sm">
-                  <Users className="h-4 w-4 text-primary" />
-                  Create Private Room
-                </h3>
-                <Input
-                  value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
-                  placeholder="Your display name"
-                  disabled={!isConfigured}
-                />
-                <Button
-                  className="w-full"
-                  disabled={!isConfigured}
-                  onClick={() => void handleAction('create')}
-                >
-                  <Lock className="h-4 w-4" />
-                  Create Room
-                </Button>
+            {errorMsg && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-2xl border border-red-500/40 bg-red-500/10 p-3.5 text-xs sm:text-sm text-red-300"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <div className="flex-1 space-y-1">
+                  <p>{errorMsg}</p>
+                  {connStatus !== 'connected' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleReconnect()}
+                      className="underline font-semibold text-amber-300"
+                    >
+                      Retry connection
+                    </button>
+                  )}
+                </div>
               </div>
-
-              <div className="rounded-2xl border border-border p-4 space-y-3">
-                <h3 className="font-bold text-sm">Join via Room Code</h3>
-                <Input
-                  value={roomCode}
-                  onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                  placeholder="e.g. PK-4821"
-                  maxLength={8}
-                  disabled={!isConfigured}
-                />
-                <Button
-                  className="w-full"
-                  variant="outline"
-                  disabled={!isConfigured}
-                  onClick={() => void handleAction('join')}
-                >
-                  Join Room
-                </Button>
-              </div>
-            </div>
-
-            {statusMsg && (
-              <p className="text-xs font-medium text-amber-400">{statusMsg}</p>
             )}
 
-            <div className="flex flex-wrap gap-3 pt-2">
-              <Link href="/play/local">
-                <Button variant="emerald">Play Local Pass &amp; Play Offline</Button>
-              </Link>
-              <Link href="/play/single">
-                <Button variant="outline">Play Single Player Offline</Button>
-              </Link>
-            </div>
+            {statusMsg && !errorMsg && (
+              <div className="flex items-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs sm:text-sm text-emerald-300">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{statusMsg}</span>
+              </div>
+            )}
+
+            {!room ? (
+              <div className="space-y-5">
+                {/* Player Identity */}
+                <div className="rounded-2xl border border-border p-4 space-y-3">
+                  <div className="text-sm font-bold">Your Player Profile</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground">
+                        Display Name
+                      </label>
+                      <Input
+                        value={playerName}
+                        onChange={(e) => setPlayerName(e.target.value)}
+                        placeholder="Enter your name"
+                        maxLength={24}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-muted-foreground">
+                        Choose Avatar
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {AVATAR_OPTIONS.slice(0, 10).map((av) => (
+                          <button
+                            key={av.id}
+                            type="button"
+                            onClick={() => setSelectedAvatar(av.id)}
+                            className={cn(
+                              'rounded-full p-0.5 transition-transform',
+                              selectedAvatar === av.id
+                                ? 'ring-2 ring-primary scale-110'
+                                : 'opacity-70 hover:opacity-100'
+                            )}
+                            title={av.label}
+                          >
+                            <PlayerAvatar avatarId={av.id} name={av.label} size="sm" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Create or Join */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="rounded-2xl border border-border p-5 flex flex-col justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <h3 className="font-bold flex items-center gap-2 text-base">
+                        <Users className="h-4 w-4 text-primary" />
+                        Create Private Room
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        Host a new room and share the generated room code or invite link with friends.
+                      </p>
+                    </div>
+                    <Button
+                      className="w-full"
+                      disabled={busy || !playerName.trim()}
+                      onClick={() => void handleCreateRoom()}
+                    >
+                      <Lock className="h-4 w-4" />
+                      <span>Create Room</span>
+                    </Button>
+                  </div>
+
+                  <div className="rounded-2xl border border-border p-5 flex flex-col justify-between gap-4">
+                    <div className="space-y-2">
+                      <h3 className="font-bold text-base">Join via Room Code</h3>
+                      <Input
+                        value={roomCodeInput}
+                        onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
+                        placeholder="e.g. PK-4821"
+                        maxLength={8}
+                        className="font-mono uppercase tracking-widest"
+                      />
+                    </div>
+                    <Button
+                      className="w-full"
+                      variant="emerald"
+                      disabled={busy || !roomCodeInput.trim() || !playerName.trim()}
+                      onClick={() => void handleJoinRoom()}
+                    >
+                      <span>Join Room</span>
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Active Room Lobby */
+              <div className="space-y-5">
+                {/* Room Code Banner */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-purple-500/30 bg-purple-500/10 p-4">
+                  <div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-purple-300">
+                      Private Room Code
+                    </div>
+                    <div className="font-mono text-2xl sm:text-3xl font-extrabold tracking-widest">
+                      {room.roomCode}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleCopy('code')}
+                    >
+                      {copiedType === 'code' ? (
+                        <Check className="h-4 w-4 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-4 w-4" />
+                      )}
+                      <span>{copiedType === 'code' ? 'Copied' : 'Copy Code'}</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleCopy('link')}
+                    >
+                      {copiedType === 'link' ? (
+                        <Check className="h-4 w-4 text-emerald-400" />
+                      ) : (
+                        <Link2 className="h-4 w-4" />
+                      )}
+                      <span>{copiedType === 'link' ? 'Link Copied' : 'Copy Invite Link'}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Participants */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold">
+                      Players in Lobby ({humanCount} human
+                      {effectiveBotCount > 0 ? ` + ${effectiveBotCount} bot` : ''} / 8 max)
+                    </h3>
+                    <span className="text-xs text-muted-foreground">
+                      Minimum 3 total participants
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {room.players.map((p) => {
+                      const isPlayerHost = p.id === room.hostPlayerId;
+                      const isMe = p.id === localPlayerId;
+                      return (
+                        <div
+                          key={p.id}
+                          className={cn(
+                            'flex items-center justify-between gap-2 rounded-xl border p-3',
+                            isMe ? 'border-primary/60 bg-primary/10' : 'border-border'
+                          )}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <PlayerAvatar avatarId={p.avatar} name={p.name} size="sm" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-sm font-bold">
+                                  {p.name}
+                                  {isMe ? ' (You)' : ''}
+                                </span>
+                                {isPlayerHost && (
+                                  <Crown className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                                )}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                {isPlayerHost ? 'Room Host' : 'Player'}
+                              </div>
+                            </div>
+                          </div>
+                          <Badge variant={p.ready ? 'success' : 'warning'}>
+                            {isPlayerHost ? 'Host' : p.ready ? 'Ready' : 'Waiting'}
+                          </Badge>
+                        </div>
+                      );
+                    })}
+
+                    {Array.from({ length: effectiveBotCount }).map((_, idx) => (
+                      <div
+                        key={`bot-preview-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-border/80 p-3 opacity-85"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <PlayerAvatar
+                            avatarId={AVATAR_OPTIONS[(10 + idx) % AVATAR_OPTIONS.length]!.id}
+                            name={DEFAULT_COMPUTER_NAMES[idx] ?? `Bot ${idx + 1}`}
+                            size="sm"
+                          />
+                          <div>
+                            <div className="flex items-center gap-1 text-sm font-bold">
+                              <span>{DEFAULT_COMPUTER_NAMES[idx] ?? `Bot ${idx + 1}`}</span>
+                              <Bot className="h-3.5 w-3.5 text-muted-foreground" />
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">AI Fill Player</div>
+                          </div>
+                        </div>
+                        <Badge variant="secondary">Bot Ready</Badge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Match Settings (Host editable, Guest read-only) */}
+                <div className="rounded-2xl border border-border p-4 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold">Match Settings</h3>
+                    {!isHost && (
+                      <span className="text-xs text-muted-foreground">
+                        Configured by Host
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-medium text-muted-foreground">Rounds</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ROUND_QUICK_OPTIONS.map((r) => (
+                          <Button
+                            key={r}
+                            type="button"
+                            size="sm"
+                            variant={room.config.totalRounds === r ? 'default' : 'outline'}
+                            disabled={!isHost}
+                            onClick={() =>
+                              void onlineTransport.updateRoomConfig({ totalRounds: r })
+                            }
+                          >
+                            {r}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-medium text-muted-foreground">
+                        AI Fill Bots ({effectiveBotCount})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[0, 1, 2, 3, 4].map((b) => (
+                          <Button
+                            key={b}
+                            type="button"
+                            size="sm"
+                            variant={effectiveBotCount === b ? 'default' : 'outline'}
+                            disabled={!isHost || b > maxBots}
+                            onClick={() =>
+                              void onlineTransport.updateRoomConfig({ botCount: b })
+                            }
+                          >
+                            {b}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-medium text-muted-foreground">
+                        Police Guess Timer
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {TIMER_OPTIONS.map((opt) => (
+                          <Button
+                            key={opt.label}
+                            type="button"
+                            size="sm"
+                            variant={
+                              room.config.guessingTimerSeconds === opt.value
+                                ? 'default'
+                                : 'outline'
+                            }
+                            disabled={!isHost}
+                            onClick={() =>
+                              void onlineTransport.updateRoomConfig({
+                                guessingTimerSeconds: opt.value,
+                              })
+                            }
+                          >
+                            {opt.label}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Lobby Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <Button type="button" variant="outline" onClick={() => void handleLeaveRoom()}>
+                    <LogOut className="h-4 w-4" />
+                    <span>Leave Room</span>
+                  </Button>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    {!isHost && (
+                      <Button
+                        type="button"
+                        size="lg"
+                        variant={meInRoom?.ready ? 'outline' : 'emerald'}
+                        onClick={() => void onlineTransport.setReady(!meInRoom?.ready)}
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>{meInRoom?.ready ? 'Cancel Ready' : 'I am Ready'}</span>
+                      </Button>
+                    )}
+
+                    {isHost && (
+                      <Button
+                        type="button"
+                        size="lg"
+                        variant="emerald"
+                        disabled={!canStartMatch || busy}
+                        onClick={() => void handleStartOnlineMatch()}
+                      >
+                        <Play className="h-4 w-4" />
+                        <span>
+                          {totalParticipants < MIN_PARTICIPANTS
+                            ? `Need ${MIN_PARTICIPANTS - totalParticipants} more player(s)`
+                            : !allGuestsReady
+                              ? 'Waiting for players to Ready'
+                              : 'Start Online Match'}
+                        </span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

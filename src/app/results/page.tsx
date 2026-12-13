@@ -18,6 +18,7 @@ import {
 import { ACHIEVEMENTS } from '@/constants/achievements';
 import { safePercent } from '@/engine/statistics-engine';
 import { getAllGameResults } from '@/services/storage/db';
+import { onlineTransport } from '@/services/multiplayer/online-service';
 import { useGameStore } from '@/stores/use-game-store';
 import { useSettingsStore } from '@/stores/use-settings-store';
 import type { GameResult } from '@/types/game';
@@ -67,6 +68,15 @@ export default function ResultsPage() {
     }
   }, [result?.gameId, reducedMotion, result]);
 
+  useEffect(() => {
+    if (result?.config.gameMode !== 'online') return;
+    return onlineTransport.subscribeEvents((event) => {
+      if (event.type === 'game_state' && event.state.currentPhase !== 'GAME_COMPLETED') {
+        router.push('/game');
+      }
+    });
+  }, [result?.config.gameMode, router]);
+
   if (!result) {
     return (
       <AppShell>
@@ -88,7 +98,14 @@ export default function ResultsPage() {
   const isJoint = winners.length > 1;
   const podium = result.finalRankings.slice(0, 3);
 
-  const handlePlayAgain = () => {
+  const isOnlineResult = result.config.gameMode === 'online';
+  const canPlayAgain = !isOnlineResult || onlineTransport.isHost();
+
+  const handlePlayAgain = async () => {
+    if (isOnlineResult && !onlineTransport.isHost()) return;
+    if (isOnlineResult) {
+      await onlineTransport.startGame();
+    }
     const freshPlayers = result.players.map((p) => ({ ...p, totalScore: 0 }));
     startNewGame(
       {
@@ -161,10 +178,12 @@ export default function ResultsPage() {
 
           {/* Action Buttons */}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-3">
-            <Button size="lg" variant="emerald" onClick={handlePlayAgain}>
-              <RotateCcw className="h-4 w-4" />
-              <span>{t('results.playAgain')}</span>
-            </Button>
+            {canPlayAgain && (
+              <Button size="lg" variant="emerald" onClick={() => void handlePlayAgain()}>
+                <RotateCcw className="h-4 w-4" />
+                <span>{t('results.playAgain')}</span>
+              </Button>
+            )}
             <Link href="/play">
               <Button size="lg">
                 <Play className="h-4 w-4" />
