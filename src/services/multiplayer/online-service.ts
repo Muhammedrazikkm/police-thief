@@ -44,10 +44,20 @@ export type OnlineEvent =
   | { type: 'sync_requested'; playerId: string }
   | { type: 'error'; message: string };
 
+export interface TurnConfig {
+  turnApiUrl?: string;
+  turnUrl?: string;
+  username?: string;
+  credential?: string;
+}
+
 export interface OnlineMultiplayerTransport {
   readonly isConfigured: boolean;
   getTransportMode(): OnlineTransportMode;
   setTransportMode(mode: OnlineTransportMode): Promise<void>;
+  getTurnConfig(): TurnConfig;
+  setTurnConfig(config: TurnConfig): void;
+  hasTurnRelay(): boolean;
   getStatus(): OnlineConnectionStatus;
   getServerUrl(): string;
   setServerUrl(url: string): void;
@@ -81,13 +91,135 @@ const PLAYER_ID_KEY = 'pk_online_player_id';
 const ROOM_SESSION_KEY = 'pk_online_room_session';
 const SERVER_URL_KEY = 'pk_online_server_url';
 const TRANSPORT_MODE_KEY = 'pk_online_transport_mode';
+const TURN_CONFIG_KEY = 'pk_online_turn_config';
 const MAX_ROOM_PLAYERS = 8;
 const PEER_ID_PREFIX = 'pk-kallan-room-';
 
-const ICE_SERVERS: RTCIceServer[] = [
+const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.relay.metered.ca:80' },
 ];
+
+let cachedTurnApiServers: { url: string; servers: RTCIceServer[]; fetchedAt: number } | null = null;
+
+function parseEnvIceServers(rawJson?: string): RTCIceServer[] {
+  if (!rawJson) return [];
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (entry): entry is RTCIceServer =>
+          Boolean(entry && typeof entry === 'object' && 'urls' in entry)
+      );
+    }
+  } catch {
+    // Ignore malformed JSON
+  }
+  return [];
+}
+
+function getEnvTurnDefaults(): Record<string, string | undefined> {
+  return {
+    NEXT_PUBLIC_ICE_SERVERS: process.env.NEXT_PUBLIC_ICE_SERVERS,
+    NEXT_PUBLIC_TURN_URL: process.env.NEXT_PUBLIC_TURN_URL,
+    NEXT_PUBLIC_TURN_USERNAME: process.env.NEXT_PUBLIC_TURN_USERNAME,
+    NEXT_PUBLIC_TURN_CREDENTIAL: process.env.NEXT_PUBLIC_TURN_CREDENTIAL,
+    NEXT_PUBLIC_TURN_API_URL: process.env.NEXT_PUBLIC_TURN_API_URL,
+    NEXT_PUBLIC_METERED_TURN_API_URL: process.env.NEXT_PUBLIC_METERED_TURN_API_URL,
+  };
+}
+
+export function buildStaticIceServers(
+  override?: TurnConfig,
+  env: Record<string, string | undefined> = getEnvTurnDefaults()
+): RTCIceServer[] {
+  const servers: RTCIceServer[] = [...DEFAULT_STUN_SERVERS];
+  servers.push(...parseEnvIceServers(env.NEXT_PUBLIC_ICE_SERVERS));
+
+  const rawTurnUrl = override?.turnUrl?.trim() || env.NEXT_PUBLIC_TURN_URL?.trim();
+  const username = override?.username?.trim() || env.NEXT_PUBLIC_TURN_USERNAME?.trim();
+  const credential = override?.credential?.trim() || env.NEXT_PUBLIC_TURN_CREDENTIAL?.trim();
+
+  if (rawTurnUrl) {
+    const urls = rawTurnUrl
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      const turnEntry: RTCIceServer = { urls: urls.length === 1 ? urls[0]! : urls };
+      if (username) turnEntry.username = username;
+      if (credential) turnEntry.credential = credential;
+      servers.push(turnEntry);
+    }
+  }
+
+  return servers;
+}
+
+export function hasTurnConfigured(
+  override?: TurnConfig,
+  env: Record<string, string | undefined> = getEnvTurnDefaults()
+): boolean {
+  const apiUrl =
+    override?.turnApiUrl?.trim() ||
+    env.NEXT_PUBLIC_TURN_API_URL?.trim() ||
+    env.NEXT_PUBLIC_METERED_TURN_API_URL?.trim();
+  if (apiUrl) return true;
+
+  const staticServers = buildStaticIceServers(override, env);
+  return staticServers.some((s) => {
+    const list = Array.isArray(s.urls) ? s.urls : [s.urls];
+    return list.some((u) => /^turns?:/i.test(String(u)));
+  });
+}
+
+export async function resolveIceServers(
+  override?: TurnConfig,
+  env: Record<string, string | undefined> = getEnvTurnDefaults()
+): Promise<RTCIceServer[]> {
+  const baseServers = buildStaticIceServers(override, env);
+  const apiUrl =
+    override?.turnApiUrl?.trim() ||
+    env.NEXT_PUBLIC_TURN_API_URL?.trim() ||
+    env.NEXT_PUBLIC_METERED_TURN_API_URL?.trim();
+
+  if (!apiUrl || typeof fetch !== 'function') {
+    return baseServers;
+  }
+
+  const now = Date.now();
+  if (
+    cachedTurnApiServers &&
+    cachedTurnApiServers.url === apiUrl &&
+    now - cachedTurnApiServers.fetchedAt < 5 * 60 * 1000
+  ) {
+    return [...baseServers, ...cachedTurnApiServers.servers];
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(apiUrl, { signal: controller.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = (await res.json()) as unknown;
+      if (Array.isArray(data)) {
+        const fetched = data.filter(
+          (entry): entry is RTCIceServer =>
+            Boolean(entry && typeof entry === 'object' && 'urls' in entry)
+        );
+        cachedTurnApiServers = { url: apiUrl, servers: fetched, fetchedAt: now };
+        return [...baseServers, ...fetched];
+      }
+    }
+  } catch {
+    // Fall back to static ICE servers if TURN API is temporarily unreachable
+  }
+
+  return baseServers;
+}
 
 export function normalizeOnlineRoomCode(raw: string): string {
   return String(raw || '')
@@ -173,6 +305,7 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
 
   // Shared state
   private modeOverride: OnlineTransportMode | null = null;
+  private turnConfigOverride: TurnConfig | null = null;
   private status: OnlineConnectionStatus = 'disconnected';
   private lastError: string | null = null;
   private currentRoom: OnlineRoomInfo | null = null;
@@ -207,6 +340,52 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
       window.sessionStorage.setItem(TRANSPORT_MODE_KEY, mode);
     }
     this.setStatus('disconnected', null);
+  }
+
+  getTurnConfig(): TurnConfig {
+    if (this.turnConfigOverride) return this.turnConfigOverride;
+    if (typeof window !== 'undefined') {
+      const raw = window.localStorage.getItem(TURN_CONFIG_KEY);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as TurnConfig;
+          if (parsed && typeof parsed === 'object') {
+            this.turnConfigOverride = parsed;
+            return parsed;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return {};
+  }
+
+  setTurnConfig(config: TurnConfig): void {
+    const cleaned: TurnConfig = {
+      turnApiUrl: config.turnApiUrl?.trim() || undefined,
+      turnUrl: config.turnUrl?.trim() || undefined,
+      username: config.username?.trim() || undefined,
+      credential: config.credential?.trim() || undefined,
+    };
+    this.turnConfigOverride = cleaned;
+    cachedTurnApiServers = null;
+    if (typeof window !== 'undefined') {
+      if (
+        !cleaned.turnApiUrl &&
+        !cleaned.turnUrl &&
+        !cleaned.username &&
+        !cleaned.credential
+      ) {
+        window.localStorage.removeItem(TURN_CONFIG_KEY);
+      } else {
+        window.localStorage.setItem(TURN_CONFIG_KEY, JSON.stringify(cleaned));
+      }
+    }
+  }
+
+  hasTurnRelay(): boolean {
+    return hasTurnConfigured(this.getTurnConfig());
   }
 
   getStatus(): OnlineConnectionStatus {
@@ -724,7 +903,10 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     this.destroyPeer();
     this.setStatus('connecting', null);
 
-    const { Peer: PeerCtor } = await import('peerjs');
+    const [{ Peer: PeerCtor }, iceServers] = await Promise.all([
+      import('peerjs'),
+      resolveIceServers(this.getTurnConfig()),
+    ]);
     const hostPlayerId = this.getLocalPlayerId();
     const cleanName = hostName.trim() || 'Host';
 
@@ -735,7 +917,11 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
       try {
         const room = await new Promise<OnlineRoomInfo>((resolve, reject) => {
           const peer = new PeerCtor(peerId, {
-            config: { iceServers: ICE_SERVERS },
+            pingInterval: 10000,
+            config: {
+              iceServers,
+              iceCandidatePoolSize: 4,
+            },
           });
 
           let settled = false;
@@ -859,7 +1045,11 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     this.destroyPeer();
     this.setStatus('connecting', null);
 
-    const { Peer: PeerCtor } = await import('peerjs');
+    const [{ Peer: PeerCtor }, iceServers] = await Promise.all([
+      import('peerjs'),
+      resolveIceServers(this.getTurnConfig()),
+    ]);
+    const hasTurn = hasTurnConfigured(this.getTurnConfig());
     const localId = this.getLocalPlayerId();
     const cleanName = playerName.trim() || 'Player';
     const hostPeerId = roomCodeToPeerId(cleanCode);
@@ -867,7 +1057,11 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
 
     return new Promise<OnlineRoomInfo>((resolve, reject) => {
       const peer = new PeerCtor({
-        config: { iceServers: ICE_SERVERS },
+        pingInterval: 10000,
+        config: {
+          iceServers,
+          iceCandidatePoolSize: 4,
+        },
       });
 
       let settled = false;
@@ -882,9 +1076,11 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
 
       const timeout = setTimeout(() => {
         fail(
-          `Could not reach Room ${cleanCode}. Verify the code and ensure the Host keeps the room open.`
+          hasTurn
+            ? `Could not reach Room ${cleanCode}. Verify the code and ensure the Host keeps the room open.`
+            : `Could not reach Room ${cleanCode}. Playing across mobile data or different networks requires a TURN relay in Connection Settings.`
         );
-      }, 14000);
+      }, 15000);
 
       peer.on('open', () => {
         this.peer = peer;

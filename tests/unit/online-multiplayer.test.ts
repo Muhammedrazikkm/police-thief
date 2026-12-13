@@ -9,6 +9,8 @@ import {
 } from '@/engine/game-engine';
 import { STANDARD_SCORING_RULES } from '@/constants/characters';
 import {
+  buildStaticIceServers,
+  hasTurnConfigured,
   normalizeOnlineRoomCode,
   onlineTransport,
   sanitizeGameStateForGuest,
@@ -133,5 +135,28 @@ describe('Online Multiplayer Fair-Play Sanitization & WebSocket Codec', () => {
     expect(serverFrame[0]).toBe(0x81);
     expect(serverFrame[1]).toBe(5);
     expect(serverFrame.subarray(2).toString('utf8')).toBe('hello');
+  });
+
+  it('builds STUN + TURN ICE servers from env and overrides', () => {
+    expect(hasTurnConfigured({}, {})).toBe(false);
+    expect(buildStaticIceServers({}, {}).length).toBeGreaterThanOrEqual(3);
+
+    const envConfig = {
+      NEXT_PUBLIC_TURN_URL: 'turn:relay.example.com:80,turns:relay.example.com:443?transport=tcp',
+      NEXT_PUBLIC_TURN_USERNAME: 'u1',
+      NEXT_PUBLIC_TURN_CREDENTIAL: 'p1',
+    };
+    expect(hasTurnConfigured({}, envConfig)).toBe(true);
+    const servers = buildStaticIceServers({}, envConfig);
+    const turnEntry = servers.find((s) => Array.isArray(s.urls));
+    expect(turnEntry).toEqual({
+      urls: ['turn:relay.example.com:80', 'turns:relay.example.com:443?transport=tcp'],
+      username: 'u1',
+      credential: 'p1',
+    });
+
+    expect(
+      hasTurnConfigured({ turnApiUrl: 'https://app.metered.live/api/v1/turn/credentials?apiKey=x' }, {})
+    ).toBe(true);
   });
 });

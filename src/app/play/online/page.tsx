@@ -68,6 +68,11 @@ export default function OnlineMultiplayerPage() {
   const [selectedAvatar, setSelectedAvatar] = useState(AVATAR_OPTIONS[0]!.id);
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [serverUrlInput, setServerUrlInput] = useState('');
+  const [turnApiUrlInput, setTurnApiUrlInput] = useState('');
+  const [turnUrlInput, setTurnUrlInput] = useState('');
+  const [turnUsernameInput, setTurnUsernameInput] = useState('');
+  const [turnCredentialInput, setTurnCredentialInput] = useState('');
+  const [turnActive, setTurnActive] = useState(false);
   const [showServerSettings, setShowServerSettings] = useState(false);
 
   const [transportMode, setTransportMode] = useState<OnlineTransportMode>(() =>
@@ -89,6 +94,12 @@ export default function OnlineMultiplayerPage() {
 
   useEffect(() => {
     setServerUrlInput(onlineTransport.getServerUrl());
+    const savedTurn = onlineTransport.getTurnConfig();
+    setTurnApiUrlInput(savedTurn.turnApiUrl ?? '');
+    setTurnUrlInput(savedTurn.turnUrl ?? '');
+    setTurnUsernameInput(savedTurn.username ?? '');
+    setTurnCredentialInput(savedTurn.credential ?? '');
+    setTurnActive(onlineTransport.hasTurnRelay());
     const currentMode = onlineTransport.getTransportMode();
     setTransportMode(currentMode);
 
@@ -137,6 +148,23 @@ export default function OnlineMultiplayerPage() {
         // Error handled by status event
       });
     }
+  };
+
+  const handleSaveTurnConfig = () => {
+    onlineTransport.setTurnConfig({
+      turnApiUrl: turnApiUrlInput,
+      turnUrl: turnUrlInput,
+      username: turnUsernameInput,
+      credential: turnCredentialInput,
+    });
+    const active = onlineTransport.hasTurnRelay();
+    setTurnActive(active);
+    setErrorMsg(null);
+    setStatusMsg(
+      active
+        ? 'TURN relay saved. Cross-network WebRTC connections are now enabled.'
+        : 'TURN relay cleared. Using STUN only.'
+    );
   };
 
   const handleCreateRoom = async () => {
@@ -356,10 +384,17 @@ export default function OnlineMultiplayerPage() {
           </CardHeader>
 
           <CardContent className="space-y-5">
-            {/* {showServerSettings && (
+            {showServerSettings && (
               <div className="rounded-2xl border border-border bg-secondary/30 p-4 space-y-3">
-                <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Connection Mode
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Connection Mode
+                  </div>
+                  {transportMode === 'p2p' && (
+                    <Badge variant={turnActive ? 'success' : 'warning'}>
+                      {turnActive ? 'TURN Relay Active' : 'STUN Only (Same Network)'}
+                    </Badge>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -405,12 +440,46 @@ export default function OnlineMultiplayerPage() {
                     </p>
                   </>
                 ) : (
-                  <p className="text-[11px] text-muted-foreground">
-                    Direct WebRTC P2P works on static deployments with zero backend server. Keep the Host tab open while playing.
-                  </p>
+                  <div className="space-y-3 pt-1">
+                    <p className="text-[11px] text-muted-foreground">
+                      Add a free managed TURN relay (e.g. Metered Open Relay) to play across mobile data and different Wi-Fi networks without hosting a server.
+                    </p>
+                    <div className="space-y-2">
+                      <Input
+                        value={turnApiUrlInput}
+                        onChange={(e) => setTurnApiUrlInput(e.target.value)}
+                        placeholder="TURN API URL (e.g. https://<app>.metered.live/api/v1/turn/credentials?apiKey=...)"
+                        className="font-mono text-xs"
+                      />
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <Input
+                          value={turnUrlInput}
+                          onChange={(e) => setTurnUrlInput(e.target.value)}
+                          placeholder="Or TURN URL (turn:host:port)"
+                          className="font-mono text-xs"
+                        />
+                        <Input
+                          value={turnUsernameInput}
+                          onChange={(e) => setTurnUsernameInput(e.target.value)}
+                          placeholder="TURN username"
+                          className="font-mono text-xs"
+                        />
+                        <Input
+                          type="password"
+                          value={turnCredentialInput}
+                          onChange={(e) => setTurnCredentialInput(e.target.value)}
+                          placeholder="TURN credential"
+                          className="font-mono text-xs"
+                        />
+                      </div>
+                      <Button type="button" size="sm" variant="outline" onClick={handleSaveTurnConfig}>
+                        Save TURN Settings
+                      </Button>
+                    </div>
+                  </div>
                 )}
               </div>
-            )} */}
+            )}
 
             {errorMsg && (
               <div
