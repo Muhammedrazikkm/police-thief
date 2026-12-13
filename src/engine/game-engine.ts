@@ -177,7 +177,8 @@ export function selectChit(state: GameState, playerId: string, chitId: string): 
     throw new Error(`Cannot select chit during phase ${state.currentPhase}`);
   }
   const round = state.activeRound;
-  if (round.currentPlayerId !== playerId) {
+  const isOnline = state.config.gameMode === 'online';
+  if (!isOnline && round.currentPlayerId !== playerId) {
     throw new Error('Out-of-turn chit selection attempted');
   }
   if (round.privacyReadyForPlayerId !== null) {
@@ -216,6 +217,57 @@ export function selectChit(state: GameState, playerId: string, chitId: string): 
 
   const policePlayerId =
     assignedChar === 'police' ? playerId : round.policePlayerId;
+
+  // In online mode, each player plays on their own device: reveal privately on
+  // their own screen without blocking other players from picking remaining chits.
+  if (isOnline) {
+    const updatedRevealed = round.revealedPlayerIds.includes(playerId)
+      ? round.revealedPlayerIds
+      : [...round.revealedPlayerIds, playerId];
+    const allPicked = Object.keys(updatedAssignments).length >= state.players.length;
+    if (allPicked) {
+      assertPhaseTransition(state.currentPhase, 'POLICE_ANNOUNCEMENT');
+      return {
+        ...state,
+        currentPhase: 'POLICE_ANNOUNCEMENT',
+        activeRound: {
+          ...round,
+          phase: 'POLICE_ANNOUNCEMENT',
+          shuffledChits: updatedChits,
+          characterAssignments: updatedAssignments,
+          revealedPlayerIds: updatedRevealed,
+          currentTurnIndex: round.turnOrder.length,
+          currentPlayerId: null,
+          activeRevealPlayerId: null,
+          privacyReadyForPlayerId: null,
+          policePlayerId,
+        },
+        updatedAt: Date.now(),
+      };
+    }
+
+    const nextPlayerId =
+      round.currentPlayerId && !updatedAssignments[round.currentPlayerId]
+        ? round.currentPlayerId
+        : round.turnOrder.find((id) => !updatedAssignments[id]) ?? null;
+
+    return {
+      ...state,
+      currentPhase: 'CHIT_SELECTION',
+      activeRound: {
+        ...round,
+        phase: 'CHIT_SELECTION',
+        shuffledChits: updatedChits,
+        characterAssignments: updatedAssignments,
+        revealedPlayerIds: updatedRevealed,
+        currentPlayerId: nextPlayerId,
+        activeRevealPlayerId: null,
+        privacyReadyForPlayerId: null,
+        policePlayerId,
+      },
+      updatedAt: Date.now(),
+    };
+  }
 
   // Human players always see their own unfolded chit privately before advancing
   if (player.playerType === 'human') {

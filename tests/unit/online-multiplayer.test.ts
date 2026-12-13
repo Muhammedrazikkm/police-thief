@@ -4,7 +4,6 @@ import {
   completeShuffling,
   confirmPoliceGuess,
   createNewGame,
-  hidePrivateReveal,
   proceedToGuessing,
   selectChit,
 } from '@/engine/game-engine';
@@ -43,36 +42,36 @@ function makeOnlineGame() {
 }
 
 describe('Online Multiplayer Fair-Play Sanitization & WebSocket Codec', () => {
-  it('hides chitCharacterMap and other players secret roles until CHARACTER_REVEAL', () => {
+  it('allows concurrent chit picking in online mode and masks other players secret roles', () => {
     let state = makeOnlineGame();
     // Online mode never activates pass-and-play privacy gate
     expect(state.activeRound?.privacyReadyForPlayerId).toBeNull();
 
-    // Player 1 picks chit 0
-    const p1Id = state.activeRound!.currentPlayerId!;
+    // Player 3 can pick first (out-of-turn) without blocking other players
     const chit0 = state.activeRound!.shuffledChits[0]!.chitId;
-    state = selectChit(state, p1Id, chit0);
+    state = selectChit(state, 'p3', chit0);
+    expect(state.currentPhase).toBe('CHIT_SELECTION');
 
-    // Guest p2 should NOT see chitCharacterMap or p1's assignment
-    const forP2DuringReveal = sanitizeGameStateForGuest(state, 'p2');
-    expect(forP2DuringReveal.activeRound?.chitCharacterMap).toEqual({});
-    expect(forP2DuringReveal.activeRound?.characterAssignments['p1']).toBeUndefined();
+    // Guest p2 should NOT see chitCharacterMap or p3's assignment, and still sees remaining unpicked chits
+    const forP2DuringSelection = sanitizeGameStateForGuest(state, 'p2');
+    expect(forP2DuringSelection.activeRound?.chitCharacterMap).toEqual({});
+    expect(forP2DuringSelection.activeRound?.characterAssignments['p3']).toBeUndefined();
+    expect(
+      forP2DuringSelection.activeRound?.shuffledChits.filter((c) => c.selectedByPlayerId === null)
+    ).toHaveLength(2);
 
-    // Host p1 (who picked) CAN see their own assignment
-    const forP1DuringReveal = sanitizeGameStateForGuest(state, p1Id);
-    expect(forP1DuringReveal.activeRound?.characterAssignments[p1Id]).toBe(
-      state.activeRound?.characterAssignments[p1Id]
+    // p3 CAN see their own assignment immediately while remaining in CHIT_SELECTION
+    const forP3DuringSelection = sanitizeGameStateForGuest(state, 'p3');
+    expect(forP3DuringSelection.activeRound?.characterAssignments['p3']).toBe(
+      state.activeRound?.characterAssignments['p3']
     );
 
-    // Advance all 3 players
-    state = hidePrivateReveal(state, p1Id);
-    const p2Id = state.activeRound!.currentPlayerId!;
-    state = selectChit(state, p2Id, state.activeRound!.shuffledChits[1]!.chitId);
-    state = hidePrivateReveal(state, p2Id);
-    const p3Id = state.activeRound!.currentPlayerId!;
-    state = selectChit(state, p3Id, state.activeRound!.shuffledChits[2]!.chitId);
-    state = hidePrivateReveal(state, p3Id);
+    // Player 1 picks next while still in CHIT_SELECTION
+    state = selectChit(state, 'p1', state.activeRound!.shuffledChits[1]!.chitId);
+    expect(state.currentPhase).toBe('CHIT_SELECTION');
 
+    // Final player picks -> transitions directly to POLICE_ANNOUNCEMENT
+    state = selectChit(state, 'p2', state.activeRound!.shuffledChits[2]!.chitId);
     expect(state.currentPhase).toBe('POLICE_ANNOUNCEMENT');
     state = proceedToGuessing(state);
 
@@ -93,13 +92,12 @@ describe('Online Multiplayer Fair-Play Sanitization & WebSocket Codec', () => {
     expect(Object.keys(forP2CharacterReveal.activeRound!.characterAssignments)).toHaveLength(3);
   });
 
-  it('normalizes room codes consistently', () => {
-    expect(normalizeRoomCode('pk-4821')).toBe('PK-4821');
-    expect(normalizeRoomCode('4821')).toBe('PK-4821');
-    expect(normalizeRoomCode('pk4821')).toBe('PK-4821');
-    expect(normalizeRoomCode('  ab12  ')).toBe('PK-AB12');
-    expect(normalizeOnlineRoomCode('pk-4821')).toBe('PK-4821');
-    expect(normalizeOnlineRoomCode('4821')).toBe('PK-4821');
+  it('normalizes room codes consistently without prefixes', () => {
+    expect(normalizeRoomCode('482915')).toBe('482915');
+    expect(normalizeRoomCode(' 482-915 ')).toBe('482915');
+    expect(normalizeRoomCode('ab12')).toBe('AB12');
+    expect(normalizeOnlineRoomCode('482915')).toBe('482915');
+    expect(normalizeOnlineRoomCode(' 48-29-15 ')).toBe('482915');
     expect(onlineTransport.getTransportMode()).toBe('p2p');
   });
 

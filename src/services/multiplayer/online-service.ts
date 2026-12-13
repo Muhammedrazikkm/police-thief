@@ -81,7 +81,6 @@ const PLAYER_ID_KEY = 'pk_online_player_id';
 const ROOM_SESSION_KEY = 'pk_online_room_session';
 const SERVER_URL_KEY = 'pk_online_server_url';
 const TRANSPORT_MODE_KEY = 'pk_online_transport_mode';
-const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_ROOM_PLAYERS = 8;
 const PEER_ID_PREFIX = 'pk-kallan-room-';
 
@@ -91,29 +90,19 @@ const ICE_SERVERS: RTCIceServer[] = [
 ];
 
 export function normalizeOnlineRoomCode(raw: string): string {
-  const cleaned = String(raw || '')
+  return String(raw || '')
     .trim()
     .toUpperCase()
-    .replace(/[^A-Z0-9-]/g, '');
-  if (!cleaned) return '';
-  if (cleaned.startsWith('PK-')) return cleaned.slice(0, 8);
-  const bare = cleaned.replace(/-/g, '');
-  if (bare.startsWith('PK') && bare.length >= 6) {
-    return `PK-${bare.slice(2, 6)}`;
-  }
-  return `PK-${bare.slice(0, 4)}`;
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6);
 }
 
 function generateClientRoomCode(): string {
-  let suffix = '';
-  for (let i = 0; i < 4; i += 1) {
-    suffix += ROOM_CHARS[Math.floor(Math.random() * ROOM_CHARS.length)]!;
-  }
-  return `PK-${suffix}`;
+  return String(100000 + Math.floor(Math.random() * 900000));
 }
 
 function roomCodeToPeerId(roomCode: string): string {
-  const normalized = normalizeOnlineRoomCode(roomCode).replace(/^PK-/, '').toLowerCase();
+  const normalized = normalizeOnlineRoomCode(roomCode).toLowerCase();
   return `${PEER_ID_PREFIX}${normalized}`;
 }
 
@@ -863,8 +852,8 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     avatar: string
   ): Promise<OnlineRoomInfo> {
     const cleanCode = normalizeOnlineRoomCode(roomCode);
-    if (!cleanCode || cleanCode.length < 5) {
-      throw new Error('Please enter a valid room code (e.g. PK-4821).');
+    if (!cleanCode || cleanCode.length < 4) {
+      throw new Error('Please enter a valid 4–6 digit room code (e.g. 482915).');
     }
 
     this.destroyPeer();

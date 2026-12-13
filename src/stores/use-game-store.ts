@@ -490,7 +490,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   applyOnlineGameState: (nextState, result) => {
     const prev = get().game;
     const localId = onlineTransport.getLocalPlayerId();
-    if (prev?.currentPhase !== nextState.currentPhase) {
+    const justRevealedSelf =
+      !prev?.activeRound?.characterAssignments[localId] &&
+      Boolean(nextState.activeRound?.characterAssignments[localId]);
+
+    if (justRevealedSelf && nextState.currentPhase === 'CHIT_SELECTION') {
+      audioManager.playSfx('unfold');
+    } else if (prev?.currentPhase !== nextState.currentPhase) {
       if (nextState.currentPhase === 'SHUFFLING') {
         audioManager.playSfx('shuffle');
       } else if (
@@ -534,11 +540,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!round) return;
 
     switch (action.type) {
-      case 'PICK_CHIT':
-        if (current.currentPhase === 'CHIT_SELECTION' && round.currentPlayerId === fromPlayerId) {
+      case 'PICK_CHIT': {
+        const chitAvailable = round.shuffledChits.some(
+          (c) => c.chitId === action.chitId && c.selectedByPlayerId === null
+        );
+        if (
+          current.currentPhase === 'CHIT_SELECTION' &&
+          !round.characterAssignments[fromPlayerId] &&
+          chitAvailable
+        ) {
           get().pickChit(fromPlayerId, action.chitId);
         }
         return;
+      }
       case 'HIDE_REVEAL':
         if (current.currentPhase === 'PRIVATE_REVEAL' && round.activeRevealPlayerId === fromPlayerId) {
           get().hideRevealAndAdvance(fromPlayerId);

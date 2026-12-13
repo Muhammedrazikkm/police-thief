@@ -221,10 +221,13 @@ export function GameArena() {
     submitPoliceGuess,
   ]);
 
-  // Reset rapid-click guard when turn/phase changes
+  // Reset rapid-click guard when turn/phase/remaining chits change
+  const remainingForLock = game?.activeRound
+    ? game.activeRound.shuffledChits.filter((c) => c.selectedByPlayerId === null).length
+    : 0;
   useEffect(() => {
     lockRef.current = false;
-  }, [game?.currentPhase, game?.activeRound?.currentTurnIndex]);
+  }, [game?.currentPhase, game?.activeRound?.currentTurnIndex, remainingForLock]);
 
   const ranks = useMemo(() => {
     if (!game) return {};
@@ -294,24 +297,41 @@ export function GameArena() {
     ? game.players.find((p) => p.id === round.policePlayerId) ?? null
     : null;
 
-  const canPickChit =
-    currentTurnPlayer?.playerType === 'human' &&
-    (!isOnline || currentTurnPlayer.id === localPlayerId);
-  const canPoliceAct =
-    policePlayer?.playerType === 'human' &&
-    (!isOnline || policePlayer.id === localPlayerId);
+  const myOnlineCharId =
+    isOnline && localPlayerId && round
+      ? round.characterAssignments[localPlayerId] ?? null
+      : null;
+  const hasLocalPickedOnline = Boolean(
+    isOnline &&
+      localPlayerId &&
+      (myOnlineCharId ||
+        round?.shuffledChits.some((c) => c.selectedByPlayerId === localPlayerId))
+  );
 
   const remainingChitsCount = round
     ? round.shuffledChits.filter((c) => c.selectedByPlayerId === null).length
     : 0;
 
+  const canPickChit = isOnline
+    ? Boolean(localPlayerId && !hasLocalPickedOnline && remainingChitsCount > 0)
+    : currentTurnPlayer?.playerType === 'human';
+  const canPoliceAct =
+    policePlayer?.playerType === 'human' &&
+    (!isOnline || policePlayer.id === localPlayerId);
+
   const latestRoundResult = game.roundHistory[game.roundHistory.length - 1] ?? null;
 
   const handleChitClick = (chitId: string) => {
-    if (lockRef.current || !round?.currentPlayerId) return;
+    if (lockRef.current || !round) return;
+    if (isOnline) {
+      if (!localPlayerId || hasLocalPickedOnline) return;
+      lockRef.current = true;
+      pickChit(localPlayerId, chitId);
+      return;
+    }
+    if (!round.currentPlayerId) return;
     const actor = game.players.find((p) => p.id === round.currentPlayerId);
     if (!actor || actor.playerType !== 'human') return;
-    if (isOnline && actor.id !== localPlayerId) return;
     lockRef.current = true;
     pickChit(actor.id, chitId);
   };
@@ -579,6 +599,54 @@ export function GameArena() {
                         </div>
                       );
                     })()
+                  ) : isOnline && hasLocalPickedOnline && myOnlineCharId ? (
+                    (() => {
+                      const char = CHARACTERS[myOnlineCharId];
+                      const ruleText =
+                        char.scoringType === 'fixed'
+                          ? t('characters.fixedRule', {
+                              points:
+                                game.config.scoringRules.pointsByCharacter[myOnlineCharId] ??
+                                char.basePoints,
+                            })
+                          : char.scoringType === 'police'
+                            ? t('characters.policeRule')
+                            : t('characters.thiefRule');
+                      return (
+                        <motion.div
+                          initial={{ rotateX: -25, opacity: 0 }}
+                          animate={{ rotateX: 0, opacity: 1 }}
+                          transition={{ type: 'spring', stiffness: 220, damping: 20 }}
+                          className="mx-auto w-full max-w-sm rounded-3xl border-2 bg-card p-6 text-card-foreground shadow-2xl space-y-4"
+                          style={{ borderColor: char.borderColor }}
+                        >
+                          <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                            {t('game.privateRevealTitle')}
+                          </div>
+                          <div className="mx-auto h-36 w-32 overflow-hidden rounded-2xl shadow-md">
+                            <CharacterIllustration
+                              characterId={myOnlineCharId}
+                              className="h-full w-full"
+                            />
+                          </div>
+                          <div>
+                            <h3 className="font-display text-2xl font-extrabold">
+                              {t(char.translationKey)}
+                            </h3>
+                            <p className="font-malayalam text-sm text-muted-foreground">
+                              {char.malayalamName}
+                            </p>
+                          </div>
+                          <p className="rounded-xl bg-secondary/70 px-3 py-2 text-xs font-semibold">
+                            {ruleText}
+                          </p>
+                          <Badge variant="secondary" className="px-3 py-1.5 text-xs">
+                            Waiting for other players ({remainingChitsCount} chit
+                            {remainingChitsCount === 1 ? '' : 's'} left)
+                          </Badge>
+                        </motion.div>
+                      );
+                    })()
                   ) : (
                     <>
                       <div className="space-y-1.5">
@@ -592,19 +660,17 @@ export function GameArena() {
                         >
                           {isOnline
                             ? canPickChit
-                              ? `${t('game.yourTurn')}: ${currentTurnPlayer?.name ?? ''}`
-                              : `Waiting for ${currentTurnPlayer?.name ?? ''}`
+                              ? t('game.yourTurn')
+                              : 'Chit Selection'
                             : currentTurnPlayer?.playerType === 'human'
                               ? `${t('game.yourTurn')}: ${currentTurnPlayer.name}`
                               : `${t('game.computerTurn')}: ${currentTurnPlayer?.name ?? ''}`}
                         </Badge>
                         <h2 className="font-display text-2xl sm:text-3xl font-extrabold">
-                          {isOnline && !canPickChit
-                            ? `${currentTurnPlayer?.name ?? 'Player'} is picking a chit...`
-                            : t('game.pickChitTitle')}
+                          {t('game.pickChitTitle')}
                         </h2>
                         <p className="text-xs sm:text-sm opacity-80">
-                          {currentTurnPlayer?.playerType === 'computer' && botLine
+                          {!isOnline && currentTurnPlayer?.playerType === 'computer' && botLine
                             ? botLine
                             : t('game.pickChitSubtitle')}{' '}
                           • {t('game.remainingChits', { count: remainingChitsCount })}
@@ -612,7 +678,10 @@ export function GameArena() {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 max-w-2xl mx-auto">
-                        {round.shuffledChits.map((chit, idx) => {
+                        {(isOnline
+                          ? round.shuffledChits.filter((c) => c.selectedByPlayerId === null)
+                          : round.shuffledChits
+                        ).map((chit) => {
                           const pickedBy = chit.selectedByPlayerId
                             ? game.players.find((p) => p.id === chit.selectedByPlayerId)
                                 ?.name ?? null
@@ -621,7 +690,7 @@ export function GameArena() {
                             <PaperChit
                               key={chit.chitId}
                               chit={chit}
-                              index={idx}
+                              index={chit.slotIndex}
                               selectable={canPickChit}
                               selectedByName={pickedBy}
                               onSelect={handleChitClick}
@@ -774,6 +843,14 @@ export function GameArena() {
                         round: game.currentRound,
                       })}
                     </p>
+                    {isOnline && myOnlineCharId && (
+                      <div className="pt-1">
+                        <Badge variant="outline" className="border-white/30 px-3 py-1 text-xs">
+                          Your Secret Role: {t(CHARACTERS[myOnlineCharId].translationKey)} (
+                          {CHARACTERS[myOnlineCharId].malayalamName})
+                        </Badge>
+                      </div>
+                    )}
                   </div>
                   {isHost || (isOnline && policePlayer.id === localPlayerId) ? (
                     <Button size="lg" onClick={enterGuessingPhase}>
@@ -811,6 +888,11 @@ export function GameArena() {
                         <Badge variant="warning">
                           <Clock className="h-3 w-3" />
                           <span>{timerLeft}s</span>
+                        </Badge>
+                      )}
+                      {isOnline && myOnlineCharId && (
+                        <Badge variant="secondary" className="px-2.5 py-0.5 text-xs">
+                          Your Role: {t(CHARACTERS[myOnlineCharId].translationKey)}
                         </Badge>
                       )}
                     </div>

@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 
 const WS_MAGIC_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_ROOM_PLAYERS = 8;
 const ROOM_TTL_MS = 30 * 60 * 1000;
 
@@ -117,29 +116,19 @@ export function createWsParser(onMessage, onClose) {
 }
 
 export function normalizeRoomCode(raw) {
-  const cleaned = String(raw || '')
+  return String(raw || '')
     .trim()
     .toUpperCase()
-    .replace(/[^A-Z0-9-]/g, '');
-  if (!cleaned) return '';
-  if (cleaned.startsWith('PK-')) return cleaned.slice(0, 8);
-  const bare = cleaned.replace(/-/g, '');
-  if (bare.startsWith('PK') && bare.length >= 6) {
-    return `PK-${bare.slice(2, 6)}`;
-  }
-  return `PK-${bare.slice(0, 4)}`;
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6);
 }
 
 export function generateRoomCode(existingRooms) {
   for (let attempt = 0; attempt < 50; attempt += 1) {
-    let suffix = '';
-    for (let i = 0; i < 4; i += 1) {
-      suffix += ROOM_CHARS[crypto.randomInt(0, ROOM_CHARS.length)];
-    }
-    const code = `PK-${suffix}`;
+    const code = String(crypto.randomInt(100000, 1000000));
     if (!existingRooms.has(code)) return code;
   }
-  return `PK-${crypto.randomInt(1000, 9999)}`;
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 export function createRoomRelay() {

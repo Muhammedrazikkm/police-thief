@@ -510,9 +510,14 @@ export default function OnlineMultiplayerPage() {
                       <h3 className="font-bold text-base">Join via Room Code</h3>
                       <Input
                         value={roomCodeInput}
-                        onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
-                        placeholder="e.g. PK-4821"
-                        maxLength={8}
+                        onChange={(e) =>
+                          setRoomCodeInput(
+                            e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
+                          )
+                        }
+                        inputMode="numeric"
+                        placeholder="e.g. 482915"
+                        maxLength={6}
                         className="font-mono uppercase tracking-widest"
                       />
                     </div>
