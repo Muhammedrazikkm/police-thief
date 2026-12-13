@@ -37,6 +37,7 @@ import {
   onlineTransport,
   type OnlineConnectionStatus,
   type OnlineRoomInfo,
+  type OnlineTransportMode,
 } from '@/services/multiplayer/online-service';
 import { useGameStore } from '@/stores/use-game-store';
 import { useSettingsStore } from '@/stores/use-settings-store';
@@ -69,6 +70,9 @@ export default function OnlineMultiplayerPage() {
   const [serverUrlInput, setServerUrlInput] = useState('');
   const [showServerSettings, setShowServerSettings] = useState(false);
 
+  const [transportMode, setTransportMode] = useState<OnlineTransportMode>(() =>
+    onlineTransport.getTransportMode()
+  );
   const [connStatus, setConnStatus] = useState<OnlineConnectionStatus>(() =>
     onlineTransport.getStatus()
   );
@@ -85,6 +89,9 @@ export default function OnlineMultiplayerPage() {
 
   useEffect(() => {
     setServerUrlInput(onlineTransport.getServerUrl());
+    const currentMode = onlineTransport.getTransportMode();
+    setTransportMode(currentMode);
+
     const params = new URLSearchParams(window.location.search);
     const inviteRoom = params.get('room');
     if (inviteRoom) {
@@ -109,8 +116,8 @@ export default function OnlineMultiplayerPage() {
       }
     });
 
-    // Attempt silent connection on entry so status badge reflects live server reachability
-    if (onlineTransport.getStatus() === 'disconnected') {
+    // Only auto-connect on load when explicitly using WebSocket server mode
+    if (currentMode === 'ws' && onlineTransport.getStatus() === 'disconnected') {
       void onlineTransport.connect().catch(() => {
         // Error state already reflected via status event
       });
@@ -118,6 +125,19 @@ export default function OnlineMultiplayerPage() {
 
     return unsub;
   }, [router]);
+
+  const handleSwitchTransport = async (nextMode: OnlineTransportMode) => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    await onlineTransport.setTransportMode(nextMode);
+    setTransportMode(nextMode);
+    setRoom(null);
+    if (nextMode === 'ws') {
+      void onlineTransport.connect().catch(() => {
+        // Error handled by status event
+      });
+    }
+  };
 
   const handleCreateRoom = async () => {
     setErrorMsg(null);
@@ -291,24 +311,32 @@ export default function OnlineMultiplayerPage() {
               <div className="flex items-center gap-2">
                 <Badge
                   variant={
-                    connStatus === 'connected'
+                    connStatus === 'connected' || (transportMode === 'p2p' && connStatus === 'disconnected')
                       ? 'success'
                       : connStatus === 'connecting'
                         ? 'warning'
                         : 'danger'
                   }
                 >
-                  {connStatus === 'connected' ? (
+                  {connStatus === 'connected' || (transportMode === 'p2p' && connStatus === 'disconnected') ? (
                     <Wifi className="h-3 w-3" />
                   ) : (
                     <WifiOff className="h-3 w-3" />
                   )}
                   <span>
-                    {connStatus === 'connected'
-                      ? 'Server Connected'
-                      : connStatus === 'connecting'
-                        ? 'Connecting...'
-                        : 'Server Disconnected'}
+                    {transportMode === 'p2p'
+                      ? connStatus === 'connected'
+                        ? 'P2P Connected'
+                        : connStatus === 'connecting'
+                          ? 'Connecting P2P...'
+                          : connStatus === 'error'
+                            ? 'P2P Error'
+                            : 'WebRTC P2P Ready'
+                      : connStatus === 'connected'
+                        ? 'Server Connected'
+                        : connStatus === 'connecting'
+                          ? 'Connecting...'
+                          : 'Server Disconnected'}
                   </span>
                 </Badge>
                 <Button
@@ -329,31 +357,58 @@ export default function OnlineMultiplayerPage() {
 
           <CardContent className="space-y-5">
             {showServerSettings && (
-              <div className="rounded-2xl border border-border bg-secondary/30 p-4 space-y-2.5">
+              <div className="rounded-2xl border border-border bg-secondary/30 p-4 space-y-3">
                 <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Multiplayer Server URL (WebSocket)
+                  Connection Mode
                 </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <Input
-                    value={serverUrlInput}
-                    onChange={(e) => setServerUrlInput(e.target.value)}
-                    placeholder="ws://localhost:3001"
-                    className="font-mono text-xs"
-                  />
+                <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => void handleReconnect()}
+                    size="sm"
+                    variant={transportMode === 'p2p' ? 'default' : 'outline'}
+                    onClick={() => void handleSwitchTransport('p2p')}
                   >
-                    <RefreshCw className="h-4 w-4" />
-                    <span>Connect</span>
+                    Direct P2P (WebRTC • No Server Needed)
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={transportMode === 'ws' ? 'default' : 'outline'}
+                    onClick={() => void handleSwitchTransport('ws')}
+                  >
+                    Custom WebSocket Server
                   </Button>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Runs automatically with <code>npm run dev</code> on port 3001 or{' '}
-                  <code>npm start</code> on <code>/ws</code>. Friends on the same Wi-Fi can join using your local IP.
-                </p>
+
+                {transportMode === 'ws' ? (
+                  <>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <Input
+                        value={serverUrlInput}
+                        onChange={(e) => setServerUrlInput(e.target.value)}
+                        placeholder="ws://localhost:3001"
+                        className="font-mono text-xs"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void handleReconnect()}
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                        <span>Connect</span>
+                      </Button>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Use this only if you host <code>scripts/signaling-server.mjs</code> or run{' '}
+                      <code>npm run dev</code> locally.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground">
+                    Direct WebRTC P2P works on static deployments with zero backend server. Keep the Host tab open while playing.
+                  </p>
+                )}
               </div>
             )}
 
@@ -365,7 +420,7 @@ export default function OnlineMultiplayerPage() {
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <div className="flex-1 space-y-1">
                   <p>{errorMsg}</p>
-                  {connStatus !== 'connected' && (
+                  {transportMode === 'ws' && connStatus !== 'connected' && (
                     <button
                       type="button"
                       onClick={() => void handleReconnect()}

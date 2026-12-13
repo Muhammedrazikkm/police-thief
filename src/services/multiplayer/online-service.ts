@@ -1,5 +1,9 @@
+import type Peer from 'peerjs';
+import type { DataConnection } from 'peerjs';
 import type { CharacterId, GameResult, GameState, Player } from '@/types/game';
 import { generateId } from '@/utils/id';
+
+export type OnlineTransportMode = 'p2p' | 'ws';
 
 export type OnlineConnectionStatus =
   | 'unconfigured'
@@ -42,6 +46,8 @@ export type OnlineEvent =
 
 export interface OnlineMultiplayerTransport {
   readonly isConfigured: boolean;
+  getTransportMode(): OnlineTransportMode;
+  setTransportMode(mode: OnlineTransportMode): Promise<void>;
   getStatus(): OnlineConnectionStatus;
   getServerUrl(): string;
   setServerUrl(url: string): void;
@@ -74,6 +80,42 @@ export interface OnlineMultiplayerTransport {
 const PLAYER_ID_KEY = 'pk_online_player_id';
 const ROOM_SESSION_KEY = 'pk_online_room_session';
 const SERVER_URL_KEY = 'pk_online_server_url';
+const TRANSPORT_MODE_KEY = 'pk_online_transport_mode';
+const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MAX_ROOM_PLAYERS = 8;
+const PEER_ID_PREFIX = 'pk-kallan-room-';
+
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+];
+
+export function normalizeOnlineRoomCode(raw: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '');
+  if (!cleaned) return '';
+  if (cleaned.startsWith('PK-')) return cleaned.slice(0, 8);
+  const bare = cleaned.replace(/-/g, '');
+  if (bare.startsWith('PK') && bare.length >= 6) {
+    return `PK-${bare.slice(2, 6)}`;
+  }
+  return `PK-${bare.slice(0, 4)}`;
+}
+
+function generateClientRoomCode(): string {
+  let suffix = '';
+  for (let i = 0; i < 4; i += 1) {
+    suffix += ROOM_CHARS[Math.floor(Math.random() * ROOM_CHARS.length)]!;
+  }
+  return `PK-${suffix}`;
+}
+
+function roomCodeToPeerId(roomCode: string): string {
+  const normalized = normalizeOnlineRoomCode(roomCode).replace(/^PK-/, '').toLowerCase();
+  return `${PEER_ID_PREFIX}${normalized}`;
+}
 
 /**
  * Masks hidden round roles before broadcasting host state to a specific guest
@@ -123,13 +165,9 @@ export function sanitizeGameStateForGuest(state: GameState, guestPlayerId: strin
   };
 }
 
-class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
+class HybridOnlineTransport implements OnlineMultiplayerTransport {
+  // WebSocket state
   private ws: WebSocket | null = null;
-  private status: OnlineConnectionStatus = 'disconnected';
-  private lastError: string | null = null;
-  private currentRoom: OnlineRoomInfo | null = null;
-  private localPlayerId: string | null = null;
-  private customServerUrl: string | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private connectPromise: Promise<void> | null = null;
   private pendingJoin: {
@@ -138,11 +176,48 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
 
+  // PeerJS P2P state
+  private peer: Peer | null = null;
+  private hostConn: DataConnection | null = null;
+  private guestConns = new Map<string, DataConnection>();
+  private connToPlayerId = new Map<DataConnection, string>();
+
+  // Shared state
+  private modeOverride: OnlineTransportMode | null = null;
+  private status: OnlineConnectionStatus = 'disconnected';
+  private lastError: string | null = null;
+  private currentRoom: OnlineRoomInfo | null = null;
+  private localPlayerId: string | null = null;
+  private customServerUrl: string | null = null;
+
   private eventListeners = new Set<(event: OnlineEvent) => void>();
   private legacyListeners = new Set<(state: GameState | OnlineRoomInfo) => void>();
 
   get isConfigured(): boolean {
     return true;
+  }
+
+  getTransportMode(): OnlineTransportMode {
+    if (this.modeOverride) return this.modeOverride;
+    if (typeof window !== 'undefined') {
+      const saved = window.sessionStorage.getItem(TRANSPORT_MODE_KEY);
+      if (saved === 'ws' || saved === 'p2p') {
+        this.modeOverride = saved;
+        return saved;
+      }
+    }
+    return process.env.NEXT_PUBLIC_SIGNALING_URL ? 'ws' : 'p2p';
+  }
+
+  async setTransportMode(mode: OnlineTransportMode): Promise<void> {
+    if (mode === this.getTransportMode()) return;
+    await this.leaveRoom();
+    await this.disconnect();
+    this.modeOverride = mode;
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(TRANSPORT_MODE_KEY, mode);
+    }
+    this.setStatus('disconnected', null);
   }
 
   getStatus(): OnlineConnectionStatus {
@@ -277,11 +352,52 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
     }
   }
 
-  private sendRaw(payload: Record<string, unknown>) {
+  private destroyPeer() {
+    for (const conn of this.guestConns.values()) {
+      try {
+        conn.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.guestConns.clear();
+    this.connToPlayerId.clear();
+    if (this.hostConn) {
+      try {
+        this.hostConn.close();
+      } catch {
+        // ignore
+      }
+      this.hostConn = null;
+    }
+    if (this.peer) {
+      try {
+        this.peer.destroy();
+      } catch {
+        // ignore
+      }
+      this.peer = null;
+    }
+  }
+
+  private sendWsRaw(payload: Record<string, unknown>) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      throw new Error('Not connected to the online multiplayer server.');
+      throw new Error('Not connected to the WebSocket server.');
     }
     this.ws.send(JSON.stringify(payload));
+  }
+
+  private broadcastP2P(payload: Record<string, unknown>, excludePlayerId?: string) {
+    for (const [playerId, conn] of this.guestConns.entries()) {
+      if (excludePlayerId && playerId === excludePlayerId) continue;
+      if (conn.open) {
+        try {
+          conn.send(payload);
+        } catch {
+          // ignore send errors on closing channels
+        }
+      }
+    }
   }
 
   async connect(serverUrlOverride?: string): Promise<void> {
@@ -290,6 +406,16 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
         await this.disconnect();
       }
       this.setServerUrl(serverUrlOverride);
+    }
+
+    if (this.getTransportMode() === 'p2p') {
+      // PeerJS connects per-room on createRoom / joinRoom
+      if (this.peer && !this.peer.destroyed && this.peer.open) {
+        this.setStatus('connected', null);
+      } else {
+        this.setStatus('disconnected', null);
+      }
+      return;
     }
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -325,7 +451,7 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
           } catch {
             // ignore
           }
-          const msg = `Could not reach multiplayer server at ${url}. Start the server with "npm run dev" or check the server URL.`;
+          const msg = `Could not reach WebSocket server at ${url}. Switch to Direct P2P or verify the server URL.`;
           this.setStatus('error', msg);
           this.connectPromise = null;
           reject(new Error(msg));
@@ -349,14 +475,14 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
       };
 
       socket.onmessage = (evt) => {
-        this.handleIncoming(String(evt.data));
+        this.handleWsIncoming(String(evt.data));
       };
 
       socket.onerror = () => {
         if (!settled) {
           settled = true;
           clearTimeout(timeout);
-          const msg = `Connection failed to ${url}. Make sure the signaling server is running.`;
+          const msg = `Connection failed to ${url}. Switch to Direct P2P (no server needed) or start the signaling server.`;
           this.setStatus('error', msg);
           this.connectPromise = null;
           reject(new Error(msg));
@@ -382,14 +508,17 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
     return this.connectPromise;
   }
 
-  private handleIncoming(raw: string) {
+  private handleWsIncoming(raw: string) {
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(raw);
     } catch {
       return;
     }
+    this.handleProtocolMessage(msg);
+  }
 
+  private handleProtocolMessage(msg: Record<string, unknown>) {
     switch (msg.type) {
       case 'pong':
         return;
@@ -398,6 +527,7 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
         const room = msg.room as OnlineRoomInfo;
         this.currentRoom = room;
         this.saveRoomSession(room.roomCode);
+        this.setStatus('connected', null);
         this.emit({ type: 'room_updated', room });
         if (this.pendingJoin) {
           clearTimeout(this.pendingJoin.timer);
@@ -475,10 +605,359 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
       const timer = setTimeout(() => {
         if (this.pendingJoin) {
           this.pendingJoin = null;
-          reject(new Error('Timed out waiting for room response from server.'));
+          reject(new Error('Timed out waiting for room response.'));
         }
-      }, 6000);
+      }, 10000);
       this.pendingJoin = { resolve, reject, timer };
+    });
+  }
+
+  private attachHostPeerConnection(conn: DataConnection) {
+    conn.on('data', (raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const msg = raw as Record<string, unknown>;
+      const room = this.currentRoom;
+      if (!room) return;
+
+      if (msg.type === 'hello_join') {
+        const guestId = String(msg.playerId || generateId('p'));
+        const guestName = String(msg.name || 'Player').trim().slice(0, 24) || 'Player';
+        const guestAvatar = String(msg.avatar || 'avatar-2');
+
+        const existing = room.players.find((p) => p.id === guestId);
+        if (!existing && room.status !== 'waiting') {
+          conn.send({ type: 'error', message: 'This match is already in progress.' });
+          setTimeout(() => conn.close(), 200);
+          return;
+        }
+        if (!existing && room.players.length >= MAX_ROOM_PLAYERS) {
+          conn.send({ type: 'error', message: 'Room is full (maximum 8 players).' });
+          setTimeout(() => conn.close(), 200);
+          return;
+        }
+
+        if (existing) {
+          existing.name = guestName;
+          existing.avatar = guestAvatar;
+          existing.connected = true;
+        } else {
+          const duplicateName = room.players.some(
+            (p) => p.name.trim().toLowerCase() === guestName.toLowerCase()
+          );
+          const uniqueName = duplicateName
+            ? `${guestName.slice(0, 20)} (${room.players.length + 1})`
+            : guestName;
+          room.players.push({
+            id: guestId,
+            profileId: null,
+            name: uniqueName,
+            avatar: guestAvatar,
+            playerType: 'human',
+            totalScore: 0,
+            ready: false,
+            connected: true,
+          });
+        }
+
+        this.guestConns.set(guestId, conn);
+        this.connToPlayerId.set(conn, guestId);
+
+        conn.send({ type: 'room_joined', playerId: guestId, room });
+        this.broadcastP2P({ type: 'room_updated', room }, guestId);
+        this.emit({ type: 'room_updated', room: { ...room, players: [...room.players] } });
+
+        if (room.status === 'in_progress') {
+          this.emit({ type: 'sync_requested', playerId: guestId });
+        }
+        return;
+      }
+
+      const senderId = this.connToPlayerId.get(conn);
+      if (!senderId) return;
+
+      if (msg.type === 'set_ready') {
+        const player = room.players.find((p) => p.id === senderId);
+        if (!player) return;
+        player.ready = Boolean(msg.ready);
+        this.broadcastP2P({ type: 'room_updated', room });
+        this.emit({ type: 'room_updated', room: { ...room, players: [...room.players] } });
+        return;
+      }
+
+      if (msg.type === 'player_action') {
+        this.emit({
+          type: 'player_action',
+          fromPlayerId: senderId,
+          action: msg.action as OnlinePlayerAction,
+        });
+        return;
+      }
+
+      if (msg.type === 'leave_room') {
+        this.removeOrDisconnectGuest(conn, true);
+      }
+    });
+
+    const handleDisconnect = () => {
+      this.removeOrDisconnectGuest(conn, false);
+    };
+    conn.on('close', handleDisconnect);
+    conn.on('error', handleDisconnect);
+  }
+
+  private removeOrDisconnectGuest(conn: DataConnection, forceRemove: boolean) {
+    const guestId = this.connToPlayerId.get(conn);
+    if (!guestId) return;
+    this.connToPlayerId.delete(conn);
+    if (this.guestConns.get(guestId) === conn) {
+      this.guestConns.delete(guestId);
+    }
+
+    const room = this.currentRoom;
+    if (!room) return;
+
+    if (forceRemove || room.status === 'waiting') {
+      room.players = room.players.filter((p) => p.id !== guestId);
+    } else {
+      const player = room.players.find((p) => p.id === guestId);
+      if (player) player.connected = false;
+    }
+
+    this.broadcastP2P({ type: 'room_updated', room });
+    this.emit({ type: 'room_updated', room: { ...room, players: [...room.players] } });
+  }
+
+  private async createP2PRoom(
+    hostName: string,
+    hostAvatar: string,
+    config?: Partial<OnlineRoomConfig>
+  ): Promise<OnlineRoomInfo> {
+    this.destroyPeer();
+    this.setStatus('connecting', null);
+
+    const { Peer: PeerCtor } = await import('peerjs');
+    const hostPlayerId = this.getLocalPlayerId();
+    const cleanName = hostName.trim() || 'Host';
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const roomCode = generateClientRoomCode();
+      const peerId = roomCodeToPeerId(roomCode);
+
+      try {
+        const room = await new Promise<OnlineRoomInfo>((resolve, reject) => {
+          const peer = new PeerCtor(peerId, {
+            config: { iceServers: ICE_SERVERS },
+          });
+
+          let settled = false;
+          const timeout = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              try {
+                peer.destroy();
+              } catch {
+                // ignore
+              }
+              reject(new Error('Timed out connecting to PeerJS WebRTC signaling.'));
+            }
+          }, 12000);
+
+          peer.on('open', () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            this.peer = peer;
+
+            const newRoom: OnlineRoomInfo = {
+              roomCode,
+              hostPlayerId,
+              players: [
+                {
+                  id: hostPlayerId,
+                  profileId: null,
+                  name: cleanName,
+                  avatar: hostAvatar || 'avatar-1',
+                  playerType: 'human',
+                  totalScore: 0,
+                  ready: true,
+                  connected: true,
+                },
+              ],
+              config: {
+                totalRounds: config?.totalRounds ?? 8,
+                botCount: config?.botCount ?? 0,
+                guessingTimerSeconds: config?.guessingTimerSeconds ?? null,
+                activeCharacterIds: config?.activeCharacterIds ?? ['king', 'police', 'thief'],
+              },
+              status: 'waiting',
+            };
+
+            this.currentRoom = newRoom;
+            this.saveRoomSession(roomCode, cleanName, hostAvatar);
+            this.setStatus('connected', null);
+
+            peer.on('connection', (conn) => this.attachHostPeerConnection(conn));
+            peer.on('disconnected', () => {
+              if (this.peer === peer && !peer.destroyed) {
+                try {
+                  peer.reconnect();
+                } catch {
+                  // ignore
+                }
+              }
+            });
+
+            this.emit({ type: 'room_updated', room: newRoom });
+            resolve(newRoom);
+          });
+
+          peer.on('error', (err) => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timeout);
+              try {
+                peer.destroy();
+              } catch {
+                // ignore
+              }
+              const errType = (err as { type?: string }).type;
+              if (errType === 'unavailable-id') {
+                reject(new Error('UNAVAILABLE_ID'));
+              } else {
+                reject(
+                  new Error(
+                    err instanceof Error
+                      ? err.message
+                      : 'Unable to initialize PeerJS WebRTC signaling.'
+                  )
+                );
+              }
+            } else {
+              this.emit({
+                type: 'error',
+                message: err instanceof Error ? err.message : 'WebRTC connection warning.',
+              });
+            }
+          });
+        });
+
+        return room;
+      } catch (err) {
+        if (err instanceof Error && err.message === 'UNAVAILABLE_ID') {
+          continue;
+        }
+        const msg = err instanceof Error ? err.message : 'Failed to create WebRTC room.';
+        this.setStatus('error', msg);
+        throw err;
+      }
+    }
+
+    const fallbackErr = 'Unable to reserve a unique room code. Please try again.';
+    this.setStatus('error', fallbackErr);
+    throw new Error(fallbackErr);
+  }
+
+  private async joinP2PRoom(
+    roomCode: string,
+    playerName: string,
+    avatar: string
+  ): Promise<OnlineRoomInfo> {
+    const cleanCode = normalizeOnlineRoomCode(roomCode);
+    if (!cleanCode || cleanCode.length < 5) {
+      throw new Error('Please enter a valid room code (e.g. PK-4821).');
+    }
+
+    this.destroyPeer();
+    this.setStatus('connecting', null);
+
+    const { Peer: PeerCtor } = await import('peerjs');
+    const localId = this.getLocalPlayerId();
+    const cleanName = playerName.trim() || 'Player';
+    const hostPeerId = roomCodeToPeerId(cleanCode);
+    this.saveRoomSession(cleanCode, cleanName, avatar);
+
+    return new Promise<OnlineRoomInfo>((resolve, reject) => {
+      const peer = new PeerCtor({
+        config: { iceServers: ICE_SERVERS },
+      });
+
+      let settled = false;
+      const fail = (message: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        this.destroyPeer();
+        this.setStatus('error', message);
+        reject(new Error(message));
+      };
+
+      const timeout = setTimeout(() => {
+        fail(
+          `Could not reach Room ${cleanCode}. Verify the code and ensure the Host keeps the room open.`
+        );
+      }, 14000);
+
+      peer.on('open', () => {
+        this.peer = peer;
+        const conn = peer.connect(hostPeerId, { reliable: true });
+        this.hostConn = conn;
+
+        conn.on('open', () => {
+          conn.send({
+            type: 'hello_join',
+            playerId: localId,
+            name: cleanName,
+            avatar: avatar || 'avatar-2',
+          });
+        });
+
+        conn.on('data', (raw) => {
+          if (!raw || typeof raw !== 'object') return;
+          const msg = raw as Record<string, unknown>;
+          if (msg.type === 'room_joined' && !settled) {
+            settled = true;
+            clearTimeout(timeout);
+            const joinedRoom = msg.room as OnlineRoomInfo;
+            this.currentRoom = joinedRoom;
+            this.saveRoomSession(joinedRoom.roomCode, cleanName, avatar);
+            this.setStatus('connected', null);
+            this.emit({ type: 'room_updated', room: joinedRoom });
+            resolve(joinedRoom);
+            return;
+          }
+          if (msg.type === 'error' && !settled) {
+            fail(String(msg.message || 'Unable to join room.'));
+            return;
+          }
+          this.handleProtocolMessage(msg);
+        });
+
+        conn.on('close', () => {
+          if (!settled) {
+            fail('Host closed the connection.');
+            return;
+          }
+          if (this.hostConn === conn) {
+            this.hostConn = null;
+            this.setStatus('disconnected', 'Disconnected from Room Host.');
+          }
+        });
+
+        conn.on('error', (err) => {
+          if (!settled) {
+            fail(err instanceof Error ? err.message : 'WebRTC connection error.');
+          }
+        });
+      });
+
+      peer.on('error', (err) => {
+        const errType = (err as { type?: string }).type;
+        if (errType === 'peer-unavailable') {
+          fail(`Room ${cleanCode} was not found or the Host is offline.`);
+        } else if (!settled) {
+          fail(err instanceof Error ? err.message : 'Unable to connect to PeerJS signaling.');
+        }
+      });
     });
   }
 
@@ -487,12 +966,15 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
     hostAvatar: string,
     config?: Partial<OnlineRoomConfig>
   ): Promise<OnlineRoomInfo> {
+    if (this.getTransportMode() === 'p2p') {
+      return this.createP2PRoom(hostName, hostAvatar, config);
+    }
     await this.connect();
     const playerId = this.getLocalPlayerId();
     const cleanName = hostName.trim() || 'Host';
     this.saveRoomSession('pending', cleanName, hostAvatar);
     const pending = this.waitForRoomJoined();
-    this.sendRaw({
+    this.sendWsRaw({
       type: 'create_room',
       playerId,
       name: cleanName,
@@ -507,6 +989,9 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
     playerName: string,
     avatar: string
   ): Promise<OnlineRoomInfo> {
+    if (this.getTransportMode() === 'p2p') {
+      return this.joinP2PRoom(roomCode, playerName, avatar);
+    }
     const cleanCode = roomCode.trim().toUpperCase();
     if (!cleanCode) {
       throw new Error('Please enter a room code.');
@@ -516,7 +1001,7 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
     const cleanName = playerName.trim() || 'Player';
     this.saveRoomSession(cleanCode, cleanName, avatar);
     const pending = this.waitForRoomJoined();
-    this.sendRaw({
+    this.sendWsRaw({
       type: 'join_room',
       roomCode: cleanCode,
       playerId,
@@ -528,27 +1013,87 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
 
   async leaveRoom(): Promise<void> {
     this.saveRoomSession(null);
+    if (this.getTransportMode() === 'p2p') {
+      if (this.hostConn?.open) {
+        try {
+          this.hostConn.send({ type: 'leave_room' });
+        } catch {
+          // ignore
+        }
+      }
+      this.destroyPeer();
+      this.currentRoom = null;
+      this.setStatus('disconnected', null);
+      this.emit({ type: 'room_updated', room: null });
+      return;
+    }
+
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.sendRaw({ type: 'leave_room' });
+      this.sendWsRaw({ type: 'leave_room' });
     }
     this.currentRoom = null;
     this.emit({ type: 'room_updated', room: null });
   }
 
   async setReady(ready: boolean): Promise<void> {
-    this.sendRaw({ type: 'set_ready', ready });
+    if (this.getTransportMode() === 'p2p') {
+      if (!this.hostConn?.open) {
+        throw new Error('Not connected to the Room Host.');
+      }
+      this.hostConn.send({ type: 'set_ready', ready });
+      return;
+    }
+    this.sendWsRaw({ type: 'set_ready', ready });
   }
 
   async updateRoomConfig(config: Partial<OnlineRoomConfig>): Promise<void> {
-    this.sendRaw({ type: 'update_room_config', config });
+    if (this.getTransportMode() === 'p2p') {
+      if (!this.isHost() || !this.currentRoom) return;
+      this.currentRoom = {
+        ...this.currentRoom,
+        config: {
+          ...this.currentRoom.config,
+          ...config,
+        },
+      };
+      this.broadcastP2P({ type: 'room_updated', room: this.currentRoom });
+      this.emit({ type: 'room_updated', room: this.currentRoom });
+      return;
+    }
+    this.sendWsRaw({ type: 'update_room_config', config });
   }
 
   async startGame(): Promise<void> {
-    this.sendRaw({ type: 'start_game' });
+    if (this.getTransportMode() === 'p2p') {
+      if (!this.isHost() || !this.currentRoom) return;
+      this.currentRoom = {
+        ...this.currentRoom,
+        status: 'in_progress',
+      };
+      this.broadcastP2P({ type: 'room_updated', room: this.currentRoom });
+      this.broadcastP2P({ type: 'game_started', room: this.currentRoom });
+      this.emit({ type: 'room_updated', room: this.currentRoom });
+      return;
+    }
+    this.sendWsRaw({ type: 'start_game' });
   }
 
   async resetToLobby(): Promise<void> {
-    this.sendRaw({ type: 'reset_to_lobby' });
+    if (this.getTransportMode() === 'p2p') {
+      if (!this.isHost() || !this.currentRoom) return;
+      this.currentRoom = {
+        ...this.currentRoom,
+        status: 'waiting',
+        players: this.currentRoom.players.map((p) => ({
+          ...p,
+          ready: p.id === this.currentRoom!.hostPlayerId,
+        })),
+      };
+      this.broadcastP2P({ type: 'room_updated', room: this.currentRoom });
+      this.emit({ type: 'room_updated', room: this.currentRoom });
+      return;
+    }
+    this.sendWsRaw({ type: 'reset_to_lobby' });
   }
 
   syncGameState(
@@ -557,14 +1102,33 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
     targetPlayerId?: string
   ): void {
     if (!this.isHost() || !this.currentRoom) return;
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
     const localId = this.getLocalPlayerId();
     const guests = this.currentRoom.players.filter((p) => p.id !== localId);
+
+    if (this.getTransportMode() === 'p2p') {
+      if (fullState.currentPhase === 'GAME_COMPLETED') {
+        this.currentRoom.status = 'completed';
+      }
+      for (const guest of guests) {
+        if (targetPlayerId && guest.id !== targetPlayerId) continue;
+        const conn = this.guestConns.get(guest.id);
+        if (conn?.open) {
+          conn.send({
+            type: 'game_state',
+            state: sanitizeGameStateForGuest(fullState, guest.id),
+            result: fullState.currentPhase === 'GAME_COMPLETED' ? result ?? null : null,
+          });
+        }
+      }
+      return;
+    }
+
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     for (const guest of guests) {
       if (targetPlayerId && guest.id !== targetPlayerId) continue;
       const sanitized = sanitizeGameStateForGuest(fullState, guest.id);
-      this.sendRaw({
+      this.sendWsRaw({
         type: 'sync_state',
         targetPlayerId: guest.id,
         state: sanitized,
@@ -574,7 +1138,14 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
   }
 
   async sendAction(action: OnlinePlayerAction): Promise<void> {
-    this.sendRaw({ type: 'player_action', action });
+    if (this.getTransportMode() === 'p2p') {
+      if (!this.hostConn?.open) {
+        throw new Error('Not connected to the Room Host.');
+      }
+      this.hostConn.send({ type: 'player_action', action });
+      return;
+    }
+    this.sendWsRaw({ type: 'player_action', action });
   }
 
   subscribe(listener: (state: GameState | OnlineRoomInfo) => void): () => void {
@@ -592,6 +1163,7 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
   }
 
   async disconnect(): Promise<void> {
+    this.destroyPeer();
     this.clearHeartbeat();
     if (this.ws) {
       try {
@@ -606,4 +1178,4 @@ class WebSocketOnlineTransport implements OnlineMultiplayerTransport {
   }
 }
 
-export const onlineTransport = new WebSocketOnlineTransport();
+export const onlineTransport = new HybridOnlineTransport();

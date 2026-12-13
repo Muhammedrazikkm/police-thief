@@ -9,7 +9,11 @@ import {
   selectChit,
 } from '@/engine/game-engine';
 import { STANDARD_SCORING_RULES } from '@/constants/characters';
-import { sanitizeGameStateForGuest } from '@/services/multiplayer/online-service';
+import {
+  normalizeOnlineRoomCode,
+  onlineTransport,
+  sanitizeGameStateForGuest,
+} from '@/services/multiplayer/online-service';
 import type { GameConfig, Player } from '@/types/game';
 import { createWsParser, encodeWsFrame, normalizeRoomCode } from '../../scripts/ws-server-lib.mjs';
 
@@ -94,6 +98,9 @@ describe('Online Multiplayer Fair-Play Sanitization & WebSocket Codec', () => {
     expect(normalizeRoomCode('4821')).toBe('PK-4821');
     expect(normalizeRoomCode('pk4821')).toBe('PK-4821');
     expect(normalizeRoomCode('  ab12  ')).toBe('PK-AB12');
+    expect(normalizeOnlineRoomCode('pk-4821')).toBe('PK-4821');
+    expect(normalizeOnlineRoomCode('4821')).toBe('PK-4821');
+    expect(onlineTransport.getTransportMode()).toBe('p2p');
   });
 
   it('encodes and decodes masked WebSocket frames of various sizes', () => {
