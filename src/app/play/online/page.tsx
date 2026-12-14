@@ -16,11 +16,8 @@ import {
   Lock,
   LogOut,
   Play,
-  RefreshCw,
-  Server,
+  Share2,
   Users,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 import {
   AVATAR_OPTIONS,
@@ -35,9 +32,7 @@ import {
 } from '@/constants/characters';
 import {
   onlineTransport,
-  type OnlineConnectionStatus,
   type OnlineRoomInfo,
-  type OnlineTransportMode,
 } from '@/services/multiplayer/online-service';
 import { useGameStore } from '@/stores/use-game-store';
 import { useSettingsStore } from '@/stores/use-settings-store';
@@ -67,23 +62,7 @@ export default function OnlineMultiplayerPage() {
   const [playerName, setPlayerName] = useState('Player');
   const [selectedAvatar, setSelectedAvatar] = useState(AVATAR_OPTIONS[0]!.id);
   const [roomCodeInput, setRoomCodeInput] = useState('');
-  const [serverUrlInput, setServerUrlInput] = useState('');
-  const [supabaseUrlInput, setSupabaseUrlInput] = useState('');
-  const [supabaseAnonKeyInput, setSupabaseAnonKeyInput] = useState('');
-  const [supabaseActive, setSupabaseActive] = useState(false);
-  const [turnApiUrlInput, setTurnApiUrlInput] = useState('');
-  const [turnUrlInput, setTurnUrlInput] = useState('');
-  const [turnUsernameInput, setTurnUsernameInput] = useState('');
-  const [turnCredentialInput, setTurnCredentialInput] = useState('');
-  const [turnActive, setTurnActive] = useState(false);
-  const [showServerSettings, setShowServerSettings] = useState(false);
 
-  const [transportMode, setTransportMode] = useState<OnlineTransportMode>(() =>
-    onlineTransport.getTransportMode()
-  );
-  const [connStatus, setConnStatus] = useState<OnlineConnectionStatus>(() =>
-    onlineTransport.getStatus()
-  );
   const [room, setRoom] = useState<OnlineRoomInfo | null>(() =>
     onlineTransport.getCurrentRoom()
   );
@@ -96,20 +75,6 @@ export default function OnlineMultiplayerPage() {
   const isHost = room ? room.hostPlayerId === localPlayerId : false;
 
   useEffect(() => {
-    setServerUrlInput(onlineTransport.getServerUrl());
-    const savedSupabase = onlineTransport.getSupabaseConfig();
-    setSupabaseUrlInput(savedSupabase.url ?? '');
-    setSupabaseAnonKeyInput(savedSupabase.anonKey ?? '');
-    setSupabaseActive(onlineTransport.hasSupabaseConfigured());
-    const savedTurn = onlineTransport.getTurnConfig();
-    setTurnApiUrlInput(savedTurn.turnApiUrl ?? '');
-    setTurnUrlInput(savedTurn.turnUrl ?? '');
-    setTurnUsernameInput(savedTurn.username ?? '');
-    setTurnCredentialInput(savedTurn.credential ?? '');
-    setTurnActive(onlineTransport.hasTurnRelay());
-    const currentMode = onlineTransport.getTransportMode();
-    setTransportMode(currentMode);
-
     const params = new URLSearchParams(window.location.search);
     const inviteRoom = params.get('room');
     if (inviteRoom) {
@@ -117,12 +82,7 @@ export default function OnlineMultiplayerPage() {
     }
 
     const unsub = onlineTransport.subscribeEvents((event) => {
-      if (event.type === 'status') {
-        setConnStatus(event.status);
-        if (event.error) {
-          setErrorMsg(event.error);
-        }
-      } else if (event.type === 'room_updated') {
+      if (event.type === 'room_updated') {
         setRoom(event.room);
       } else if (event.type === 'game_started') {
         setRoom(event.room);
@@ -134,60 +94,8 @@ export default function OnlineMultiplayerPage() {
       }
     });
 
-    // Only auto-connect on load when explicitly using WebSocket server mode
-    if (currentMode === 'ws' && onlineTransport.getStatus() === 'disconnected') {
-      void onlineTransport.connect().catch(() => {
-        // Error state already reflected via status event
-      });
-    }
-
     return unsub;
   }, [router]);
-
-  const handleSwitchTransport = async (nextMode: OnlineTransportMode) => {
-    setErrorMsg(null);
-    setStatusMsg(null);
-    await onlineTransport.setTransportMode(nextMode);
-    setTransportMode(nextMode);
-    setRoom(null);
-    if (nextMode === 'ws') {
-      void onlineTransport.connect().catch(() => {
-        // Error handled by status event
-      });
-    }
-  };
-
-  const handleSaveSupabaseConfig = () => {
-    onlineTransport.setSupabaseConfig({
-      url: supabaseUrlInput,
-      anonKey: supabaseAnonKeyInput,
-    });
-    const active = onlineTransport.hasSupabaseConfigured();
-    setSupabaseActive(active);
-    setErrorMsg(null);
-    setStatusMsg(
-      active
-        ? 'Supabase Realtime credentials saved. Ready to create or join rooms!'
-        : 'Supabase override cleared.'
-    );
-  };
-
-  const handleSaveTurnConfig = () => {
-    onlineTransport.setTurnConfig({
-      turnApiUrl: turnApiUrlInput,
-      turnUrl: turnUrlInput,
-      username: turnUsernameInput,
-      credential: turnCredentialInput,
-    });
-    const active = onlineTransport.hasTurnRelay();
-    setTurnActive(active);
-    setErrorMsg(null);
-    setStatusMsg(
-      active
-        ? 'TURN relay saved. Cross-network WebRTC connections are now enabled.'
-        : 'TURN relay cleared. Using STUN only.'
-    );
-  };
 
   const handleCreateRoom = async () => {
     setErrorMsg(null);
@@ -240,20 +148,6 @@ export default function OnlineMultiplayerPage() {
     setRoom(null);
   };
 
-  const handleReconnect = async () => {
-    setErrorMsg(null);
-    setStatusMsg(null);
-    setBusy(true);
-    try {
-      await onlineTransport.connect(serverUrlInput);
-      setStatusMsg('Connected to multiplayer server.');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Connection failed.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleCopy = async (kind: 'code' | 'link') => {
     if (!room || !navigator.clipboard) return;
     const text =
@@ -266,6 +160,26 @@ export default function OnlineMultiplayerPage() {
       setTimeout(() => setCopiedType(null), 2000);
     } catch {
       // Ignore clipboard failure
+    }
+  };
+
+  const handleShareInvite = async () => {
+    if (!room) return;
+    const url = `${window.location.origin}/play/online?room=${encodeURIComponent(room.roomCode)}`;
+    const text = `Join my Police & Kallan online room! Room Code: ${room.roomCode}`;
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({
+          title: 'Police & Kallan – Join Online Room',
+          text,
+          url,
+        });
+        void onlineTransport.resumeConnection();
+        return;
+      }
+      await handleCopy('link');
+    } catch {
+      void onlineTransport.resumeConnection();
     }
   };
 
@@ -358,61 +272,6 @@ export default function OnlineMultiplayerPage() {
                 <Globe className="h-6 w-6 text-purple-400" />
                 <CardTitle className="text-2xl">Online Multiplayer Rooms</CardTitle>
               </div>
-              <div className="flex items-center gap-2">
-                <Badge
-                  variant={
-                    connStatus === 'connected' ||
-                    (transportMode === 'supabase' && supabaseActive && connStatus === 'disconnected') ||
-                    (transportMode === 'p2p' && connStatus === 'disconnected')
-                      ? 'success'
-                      : connStatus === 'connecting'
-                        ? 'warning'
-                        : 'danger'
-                  }
-                >
-                  {connStatus === 'connected' ||
-                  (transportMode === 'supabase' && supabaseActive && connStatus === 'disconnected') ||
-                  (transportMode === 'p2p' && connStatus === 'disconnected') ? (
-                    <Wifi className="h-3 w-3" />
-                  ) : (
-                    <WifiOff className="h-3 w-3" />
-                  )}
-                  <span>
-                    {transportMode === 'supabase'
-                      ? connStatus === 'connected'
-                        ? 'Supabase Connected'
-                        : connStatus === 'connecting'
-                          ? 'Connecting Supabase...'
-                          : connStatus === 'error'
-                            ? 'Supabase Error'
-                            : supabaseActive
-                              ? 'Supabase Ready'
-                              : 'Supabase Setup Needed'
-                      : transportMode === 'p2p'
-                        ? connStatus === 'connected'
-                          ? 'P2P Connected'
-                          : connStatus === 'connecting'
-                            ? 'Connecting P2P...'
-                            : connStatus === 'error'
-                              ? 'P2P Error'
-                              : 'WebRTC P2P Ready'
-                        : connStatus === 'connected'
-                          ? 'Server Connected'
-                          : connStatus === 'connecting'
-                            ? 'Connecting...'
-                            : 'Server Disconnected'}
-                  </span>
-                </Badge>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setShowServerSettings((v) => !v)}
-                  title="Server Settings"
-                >
-                  <Server className="h-4 w-4" />
-                </Button>
-              </div>
             </div>
             <CardDescription>
               Play with 3–8 friends across different devices using private room codes. Optional AI bots can fill empty seats.
@@ -420,156 +279,13 @@ export default function OnlineMultiplayerPage() {
           </CardHeader>
 
           <CardContent className="space-y-5">
-            {showServerSettings && (
-              <div className="rounded-2xl border border-border bg-secondary/30 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Connection Mode
-                  </div>
-                  {transportMode === 'supabase' ? (
-                    <Badge variant={supabaseActive ? 'success' : 'warning'}>
-                      {supabaseActive ? 'Supabase Realtime Active' : 'Needs URL & Anon Key'}
-                    </Badge>
-                  ) : transportMode === 'p2p' ? (
-                    <Badge variant={turnActive ? 'success' : 'warning'}>
-                      {turnActive ? 'TURN Relay Active' : 'STUN Only (Same Network)'}
-                    </Badge>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={transportMode === 'supabase' ? 'default' : 'outline'}
-                    onClick={() => void handleSwitchTransport('supabase')}
-                  >
-                    Supabase Realtime (Recommended)
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={transportMode === 'p2p' ? 'default' : 'outline'}
-                    onClick={() => void handleSwitchTransport('p2p')}
-                  >
-                    Direct P2P (WebRTC)
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={transportMode === 'ws' ? 'default' : 'outline'}
-                    onClick={() => void handleSwitchTransport('ws')}
-                  >
-                    Custom WebSocket Server
-                  </Button>
-                </div>
-
-                {transportMode === 'supabase' ? (
-                  <div className="space-y-3 pt-1">
-                    <p className="text-[11px] text-muted-foreground">
-                      Works reliably across mobile 4G/5G and Wi-Fi using Supabase Realtime Broadcast + Presence (no database tables needed).
-                    </p>
-                    <div className="space-y-2">
-                      <Input
-                        value={supabaseUrlInput}
-                        onChange={(e) => setSupabaseUrlInput(e.target.value)}
-                        placeholder="Supabase Project URL (https://xxxxx.supabase.co)"
-                        className="font-mono text-xs"
-                      />
-                      <Input
-                        value={supabaseAnonKeyInput}
-                        onChange={(e) => setSupabaseAnonKeyInput(e.target.value)}
-                        placeholder="Supabase Anon Public Key (eyJ... or sb_publishable_...)"
-                        className="font-mono text-xs"
-                      />
-                      <Button type="button" size="sm" variant="outline" onClick={handleSaveSupabaseConfig}>
-                        Save Supabase Settings
-                      </Button>
-                    </div>
-                  </div>
-                ) : transportMode === 'ws' ? (
-                  <>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <Input
-                        value={serverUrlInput}
-                        onChange={(e) => setServerUrlInput(e.target.value)}
-                        placeholder="ws://localhost:3001"
-                        className="font-mono text-xs"
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => void handleReconnect()}
-                      >
-                        <RefreshCw className="h-4 w-4" />
-                        <span>Connect</span>
-                      </Button>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Use this only if you host <code>scripts/signaling-server.mjs</code> or run{' '}
-                      <code>npm run dev</code> locally.
-                    </p>
-                  </>
-                ) : (
-                  <div className="space-y-3 pt-1">
-                    <p className="text-[11px] text-muted-foreground">
-                      Add a free managed TURN relay (e.g. Metered Open Relay) to play across mobile data and different Wi-Fi networks without hosting a server.
-                    </p>
-                    <div className="space-y-2">
-                      <Input
-                        value={turnApiUrlInput}
-                        onChange={(e) => setTurnApiUrlInput(e.target.value)}
-                        placeholder="TURN API URL (e.g. https://<app>.metered.live/api/v1/turn/credentials?apiKey=...)"
-                        className="font-mono text-xs"
-                      />
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <Input
-                          value={turnUrlInput}
-                          onChange={(e) => setTurnUrlInput(e.target.value)}
-                          placeholder="Or TURN URL (turn:host:port)"
-                          className="font-mono text-xs"
-                        />
-                        <Input
-                          value={turnUsernameInput}
-                          onChange={(e) => setTurnUsernameInput(e.target.value)}
-                          placeholder="TURN username"
-                          className="font-mono text-xs"
-                        />
-                        <Input
-                          type="password"
-                          value={turnCredentialInput}
-                          onChange={(e) => setTurnCredentialInput(e.target.value)}
-                          placeholder="TURN credential"
-                          className="font-mono text-xs"
-                        />
-                      </div>
-                      <Button type="button" size="sm" variant="outline" onClick={handleSaveTurnConfig}>
-                        Save TURN Settings
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
             {errorMsg && (
               <div
                 role="alert"
                 className="flex items-start gap-2.5 rounded-2xl border border-red-500/40 bg-red-500/10 p-3.5 text-xs sm:text-sm text-red-300"
               >
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                <div className="flex-1 space-y-1">
-                  <p>{errorMsg}</p>
-                  {transportMode === 'ws' && connStatus !== 'connected' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleReconnect()}
-                      className="underline font-semibold text-amber-300"
-                    >
-                      Retry connection
-                    </button>
-                  )}
-                </div>
+                <p className="flex-1">{errorMsg}</p>
               </div>
             )}
 
@@ -711,6 +427,15 @@ export default function OnlineMultiplayerPage() {
                         <Link2 className="h-4 w-4" />
                       )}
                       <span>{copiedType === 'link' ? 'Link Copied' : 'Copy Invite Link'}</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="emerald"
+                      onClick={() => void handleShareInvite()}
+                    >
+                      <Share2 className="h-4 w-4" />
+                      <span>Share</span>
                     </Button>
                   </div>
                 </div>

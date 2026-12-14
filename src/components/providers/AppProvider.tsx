@@ -37,11 +37,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const tabRefresh = window.setInterval(refreshTabSession, 3000);
 
     const updateOnlineStatus = () => {
-      setIsOffline(!navigator.onLine);
+      const offline = !navigator.onLine;
+      setIsOffline(offline);
+      if (!offline) {
+        void onlineTransport.resumeConnection();
+      }
     };
     updateOnlineStatus();
     window.addEventListener('online', updateOnlineStatus);
     window.addEventListener('offline', updateOnlineStatus);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void onlineTransport.resumeConnection();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
 
     if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
       navigator.serviceWorker
@@ -94,6 +106,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       unsubscribeOnline();
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('online', updateOnlineStatus);
       window.removeEventListener('offline', updateOnlineStatus);

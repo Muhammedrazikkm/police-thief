@@ -80,6 +80,7 @@ export interface OnlineMultiplayerTransport {
     config?: Partial<OnlineRoomConfig>
   ): Promise<OnlineRoomInfo>;
   joinRoom(roomCode: string, playerName: string, avatar: string): Promise<OnlineRoomInfo>;
+  resumeConnection(): Promise<void>;
   leaveRoom(): Promise<void>;
   setReady(ready: boolean): Promise<void>;
   updateRoomConfig(config: Partial<OnlineRoomConfig>): Promise<void>;
@@ -347,6 +348,8 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   private supabaseClient: SupabaseClient | null = null;
   private supabaseClientSig = '';
   private supabaseChannel: RealtimeChannel | null = null;
+  private pendingLeaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private resumeInFlight: Promise<void> | null = null;
 
   // Shared state
   private modeOverride: OnlineTransportMode | null = null;
@@ -656,7 +659,23 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     }
   }
 
+  private clearPendingLeaveTimer(playerId: string) {
+    const timer = this.pendingLeaveTimers.get(playerId);
+    if (timer) {
+      clearTimeout(timer);
+      this.pendingLeaveTimers.delete(playerId);
+    }
+  }
+
+  private clearAllLeaveTimers() {
+    for (const timer of this.pendingLeaveTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.pendingLeaveTimers.clear();
+  }
+
   private async destroySupabaseChannel() {
+    this.clearAllLeaveTimers();
     if (this.supabaseChannel && this.supabaseClient) {
       try {
         await this.supabaseChannel.untrack();
@@ -719,12 +738,37 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   private handleHostPlayerExit(playerId: string, forceRemove: boolean) {
     const room = this.currentRoom;
     if (!room) return;
-    if (forceRemove || room.status === 'waiting') {
+    this.clearPendingLeaveTimer(playerId);
+
+    if (forceRemove) {
       room.players = room.players.filter((p) => p.id !== playerId);
-    } else {
-      const player = room.players.find((p) => p.id === playerId);
-      if (player) player.connected = false;
+      this.broadcastHostRoom({ type: 'room_updated', room });
+      this.emit({ type: 'room_updated', room: { ...room, players: [...room.players] } });
+      return;
     }
+
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) return;
+
+    if (room.status === 'waiting') {
+      // Grace period so switching to WhatsApp/minimizing doesn't kick a player immediately
+      player.connected = false;
+      const timer = setTimeout(() => {
+        this.pendingLeaveTimers.delete(playerId);
+        const current = this.currentRoom;
+        if (!current || current.status !== 'waiting') return;
+        const target = current.players.find((p) => p.id === playerId);
+        if (target && !target.connected) {
+          current.players = current.players.filter((p) => p.id !== playerId);
+          this.broadcastHostRoom({ type: 'room_updated', room: current });
+          this.emit({ type: 'room_updated', room: { ...current, players: [...current.players] } });
+        }
+      }, 15000);
+      this.pendingLeaveTimers.set(playerId, timer);
+      return;
+    }
+
+    player.connected = false;
     this.broadcastHostRoom({ type: 'room_updated', room });
     this.emit({ type: 'room_updated', room: { ...room, players: [...room.players] } });
   }
@@ -734,6 +778,8 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     if (!room || !this.isHost()) return;
     const senderId = String(raw.fromPlayerId || raw.playerId || '');
     if (!senderId || senderId === this.getLocalPlayerId()) return;
+
+    this.clearPendingLeaveTimer(senderId);
 
     if (raw.type === 'hello_join') {
       const guestName = String(raw.name || 'Player').trim().slice(0, 24) || 'Player';
@@ -877,6 +923,23 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
           }
         });
 
+        channel.on('presence', { event: 'join' }, ({ key }) => {
+          if (key && key !== hostPlayerId) {
+            this.clearPendingLeaveTimer(key);
+            const existing = this.currentRoom?.players.find((p) => p.id === key);
+            if (existing && !existing.connected) {
+              existing.connected = true;
+              if (this.currentRoom) {
+                this.broadcastHostRoom({ type: 'room_updated', room: this.currentRoom });
+                this.emit({
+                  type: 'room_updated',
+                  room: { ...this.currentRoom, players: [...this.currentRoom.players] },
+                });
+              }
+            }
+          }
+        });
+
         channel.on('presence', { event: 'leave' }, ({ key }) => {
           if (key && key !== hostPlayerId) {
             this.handleHostPlayerExit(key, false);
@@ -1013,10 +1076,8 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
           this.handleProtocolMessage(msg);
         });
 
-        channel.on('presence', { event: 'leave' }, ({ key }) => {
-          if (this.currentRoom && key === this.currentRoom.hostPlayerId) {
-            this.setStatus('disconnected', 'Room Host left or disconnected.');
-          }
+        channel.on('presence', { event: 'leave' }, () => {
+          // Do not fail immediately on transient mobile backgrounding; resumeConnection handles recovery
         });
       });
 
@@ -1644,6 +1705,129 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     });
   }
 
+  private async attachExistingHostSupabaseChannel(existingRoom: OnlineRoomInfo): Promise<void> {
+    await this.destroySupabaseChannel();
+    const client = await this.getSupabaseClient();
+    const hostPlayerId = this.getLocalPlayerId();
+    const hostPlayer = existingRoom.players.find((p) => p.id === hostPlayerId);
+
+    const channel = client.channel(`pk-room-${existingRoom.roomCode}`, {
+      config: {
+        broadcast: { self: false, ack: false },
+        presence: { key: hostPlayerId },
+      },
+    });
+
+    channel.on('broadcast', { event: 'pk_msg' }, ({ payload }) => {
+      if (payload && typeof payload === 'object') {
+        this.handleHostSupabaseMessage(payload as Record<string, unknown>);
+      }
+    });
+
+    channel.on('presence', { event: 'join' }, ({ key }) => {
+      if (key && key !== hostPlayerId) {
+        this.clearPendingLeaveTimer(key);
+        const existing = this.currentRoom?.players.find((p) => p.id === key);
+        if (existing && !existing.connected) {
+          existing.connected = true;
+          if (this.currentRoom) {
+            this.broadcastHostRoom({ type: 'room_updated', room: this.currentRoom });
+            this.emit({
+              type: 'room_updated',
+              room: { ...this.currentRoom, players: [...this.currentRoom.players] },
+            });
+          }
+        }
+      }
+    });
+
+    channel.on('presence', { event: 'leave' }, ({ key }) => {
+      if (key && key !== hostPlayerId) {
+        this.handleHostPlayerExit(key, false);
+      }
+    });
+
+    await this.subscribeChannel(channel);
+    this.supabaseChannel = channel;
+    await channel.track({
+      playerId: hostPlayerId,
+      name: hostPlayer?.name || 'Host',
+      avatar: hostPlayer?.avatar || 'avatar-1',
+      isHost: true,
+    });
+    this.setStatus('connected', null);
+    this.sendSupabaseBroadcast({ type: 'room_updated', room: existingRoom });
+    if (existingRoom.status === 'in_progress') {
+      for (const p of existingRoom.players) {
+        if (p.id !== hostPlayerId) {
+          this.emit({ type: 'sync_requested', playerId: p.id });
+        }
+      }
+    }
+  }
+
+  async resumeConnection(): Promise<void> {
+    if (!this.currentRoom) return;
+    if (this.resumeInFlight) return this.resumeInFlight;
+
+    this.resumeInFlight = (async () => {
+      const room = this.currentRoom;
+      if (!room) return;
+      const mode = this.getTransportMode();
+      const localId = this.getLocalPlayerId();
+      const me = room.players.find((p) => p.id === localId);
+
+      try {
+        if (mode === 'supabase') {
+          const state = (this.supabaseChannel as unknown as { state?: string } | null)?.state;
+          if (state === 'joined') {
+            if (!this.isHost()) {
+              this.sendSupabaseBroadcast({
+                type: 'hello_join',
+                fromPlayerId: localId,
+                playerId: localId,
+                name: me?.name || 'Player',
+                avatar: me?.avatar || 'avatar-2',
+              });
+            }
+            return;
+          }
+
+          if (this.isHost()) {
+            await this.attachExistingHostSupabaseChannel(room);
+          } else {
+            await this.joinSupabaseRoom(
+              room.roomCode,
+              me?.name || 'Player',
+              me?.avatar || 'avatar-2'
+            );
+          }
+          return;
+        }
+
+        if (mode === 'p2p') {
+          if (this.isHost()) {
+            if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+              this.peer.reconnect();
+            }
+          } else if (!this.hostConn || !this.hostConn.open) {
+            await this.joinP2PRoom(
+              room.roomCode,
+              me?.name || 'Player',
+              me?.avatar || 'avatar-2'
+            );
+          }
+        }
+      } catch {
+        // Silent recovery attempt; user can retry if network is still offline
+      } finally {
+        this.resumeInFlight = null;
+      }
+    })();
+
+    return this.resumeInFlight;
+  }
+
   async createRoom(
     hostName: string,
     hostAvatar: string,
@@ -1744,8 +1928,12 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   async setReady(ready: boolean): Promise<void> {
     const mode = this.getTransportMode();
     if (mode === 'supabase') {
+      const state = (this.supabaseChannel as unknown as { state?: string } | null)?.state;
+      if (state !== 'joined') {
+        await this.resumeConnection();
+      }
       if (!this.supabaseChannel) {
-        throw new Error('Not connected to Supabase room.');
+        throw new Error('Not connected to room. Please wait a moment and retry.');
       }
       this.sendSupabaseBroadcast({
         type: 'set_ready',
@@ -1756,7 +1944,10 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     }
     if (mode === 'p2p') {
       if (!this.hostConn?.open) {
-        throw new Error('Not connected to the Room Host.');
+        await this.resumeConnection();
+      }
+      if (!this.hostConn?.open) {
+        throw new Error('Reconnecting to Room Host. Please try again in a second.');
       }
       this.hostConn.send({ type: 'set_ready', ready });
       return;
@@ -1878,8 +2069,12 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   async sendAction(action: OnlinePlayerAction): Promise<void> {
     const mode = this.getTransportMode();
     if (mode === 'supabase') {
+      const state = (this.supabaseChannel as unknown as { state?: string } | null)?.state;
+      if (state !== 'joined') {
+        await this.resumeConnection();
+      }
       if (!this.supabaseChannel) {
-        throw new Error('Not connected to Supabase room.');
+        throw new Error('Not connected to room.');
       }
       this.sendSupabaseBroadcast({
         type: 'player_action',
@@ -1890,7 +2085,10 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     }
     if (mode === 'p2p') {
       if (!this.hostConn?.open) {
-        throw new Error('Not connected to the Room Host.');
+        await this.resumeConnection();
+      }
+      if (!this.hostConn?.open) {
+        throw new Error('Reconnecting to Room Host.');
       }
       this.hostConn.send({ type: 'player_action', action });
       return;
