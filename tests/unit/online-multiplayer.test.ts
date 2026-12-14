@@ -11,8 +11,10 @@ import { STANDARD_SCORING_RULES } from '@/constants/characters';
 import {
   buildStaticIceServers,
   hasTurnConfigured,
+  isSupabaseConfigured,
   normalizeOnlineRoomCode,
   onlineTransport,
+  resolveSupabaseConfig,
   sanitizeGameStateForGuest,
 } from '@/services/multiplayer/online-service';
 import type { GameConfig, Player } from '@/types/game';
@@ -158,5 +160,36 @@ describe('Online Multiplayer Fair-Play Sanitization & WebSocket Codec', () => {
     expect(
       hasTurnConfigured({ turnApiUrl: 'https://app.metered.live/api/v1/turn/credentials?apiKey=x' }, {})
     ).toBe(true);
+  });
+
+  it('resolves Supabase Realtime config from env and overrides', () => {
+    expect(isSupabaseConfigured({}, {})).toBe(false);
+    expect(
+      isSupabaseConfigured(
+        {},
+        {
+          NEXT_PUBLIC_SUPABASE_URL: 'https://abc.supabase.co/',
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'anon-key',
+        }
+      )
+    ).toBe(true);
+    expect(
+      isSupabaseConfigured(
+        {},
+        {
+          NEXT_PUBLIC_SUPABASE_URL: 'https://abc.supabase.co/',
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_123',
+        }
+      )
+    ).toBe(true);
+    expect(
+      resolveSupabaseConfig(
+        { url: 'https://override.supabase.co/', anonKey: 'override-key' },
+        {}
+      )
+    ).toEqual({
+      url: 'https://override.supabase.co',
+      anonKey: 'override-key',
+    });
   });
 });

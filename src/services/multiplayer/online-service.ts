@@ -1,9 +1,15 @@
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import type Peer from 'peerjs';
 import type { DataConnection } from 'peerjs';
 import type { CharacterId, GameResult, GameState, Player } from '@/types/game';
 import { generateId } from '@/utils/id';
 
-export type OnlineTransportMode = 'p2p' | 'ws';
+export type OnlineTransportMode = 'supabase' | 'p2p' | 'ws';
+
+export interface SupabaseConfig {
+  url?: string;
+  anonKey?: string;
+}
 
 export type OnlineConnectionStatus =
   | 'unconfigured'
@@ -55,6 +61,9 @@ export interface OnlineMultiplayerTransport {
   readonly isConfigured: boolean;
   getTransportMode(): OnlineTransportMode;
   setTransportMode(mode: OnlineTransportMode): Promise<void>;
+  getSupabaseConfig(): SupabaseConfig;
+  setSupabaseConfig(config: SupabaseConfig): void;
+  hasSupabaseConfigured(): boolean;
   getTurnConfig(): TurnConfig;
   setTurnConfig(config: TurnConfig): void;
   hasTurnRelay(): boolean;
@@ -92,8 +101,39 @@ const ROOM_SESSION_KEY = 'pk_online_room_session';
 const SERVER_URL_KEY = 'pk_online_server_url';
 const TRANSPORT_MODE_KEY = 'pk_online_transport_mode';
 const TURN_CONFIG_KEY = 'pk_online_turn_config';
+const SUPABASE_CONFIG_KEY = 'pk_online_supabase_config';
 const MAX_ROOM_PLAYERS = 8;
 const PEER_ID_PREFIX = 'pk-kallan-room-';
+
+export function resolveSupabaseConfig(
+  override?: SupabaseConfig,
+  env?: Record<string, string | undefined>
+): { url: string; anonKey: string } {
+  const resolvedEnv = env ?? {
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+  };
+  return {
+    url: (override?.url?.trim() || resolvedEnv.NEXT_PUBLIC_SUPABASE_URL?.trim() || '').replace(
+      /\/+$/,
+      ''
+    ),
+    anonKey:
+      override?.anonKey?.trim() ||
+      resolvedEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+      resolvedEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+      '',
+  };
+}
+
+export function isSupabaseConfigured(
+  override?: SupabaseConfig,
+  env?: Record<string, string | undefined>
+): boolean {
+  const cfg = resolveSupabaseConfig(override, env);
+  return Boolean(cfg.url && cfg.anonKey);
+}
 
 const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -303,9 +343,15 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   private guestConns = new Map<string, DataConnection>();
   private connToPlayerId = new Map<DataConnection, string>();
 
+  // Supabase Realtime state
+  private supabaseClient: SupabaseClient | null = null;
+  private supabaseClientSig = '';
+  private supabaseChannel: RealtimeChannel | null = null;
+
   // Shared state
   private modeOverride: OnlineTransportMode | null = null;
   private turnConfigOverride: TurnConfig | null = null;
+  private supabaseConfigOverride: SupabaseConfig | null = null;
   private status: OnlineConnectionStatus = 'disconnected';
   private lastError: string | null = null;
   private currentRoom: OnlineRoomInfo | null = null;
@@ -323,12 +369,14 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     if (this.modeOverride) return this.modeOverride;
     if (typeof window !== 'undefined') {
       const saved = window.sessionStorage.getItem(TRANSPORT_MODE_KEY);
-      if (saved === 'ws' || saved === 'p2p') {
+      if (saved === 'supabase' || saved === 'ws' || saved === 'p2p') {
         this.modeOverride = saved;
         return saved;
       }
     }
-    return process.env.NEXT_PUBLIC_SIGNALING_URL ? 'ws' : 'p2p';
+    if (this.hasSupabaseConfigured()) return 'supabase';
+    if (process.env.NEXT_PUBLIC_SIGNALING_URL) return 'ws';
+    return 'p2p';
   }
 
   async setTransportMode(mode: OnlineTransportMode): Promise<void> {
@@ -340,6 +388,46 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
       window.sessionStorage.setItem(TRANSPORT_MODE_KEY, mode);
     }
     this.setStatus('disconnected', null);
+  }
+
+  getSupabaseConfig(): SupabaseConfig {
+    if (this.supabaseConfigOverride) return this.supabaseConfigOverride;
+    if (typeof window !== 'undefined') {
+      const raw = window.localStorage.getItem(SUPABASE_CONFIG_KEY);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as SupabaseConfig;
+          if (parsed && typeof parsed === 'object') {
+            this.supabaseConfigOverride = parsed;
+            return parsed;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return {};
+  }
+
+  setSupabaseConfig(config: SupabaseConfig): void {
+    const cleaned: SupabaseConfig = {
+      url: config.url?.trim() || undefined,
+      anonKey: config.anonKey?.trim() || undefined,
+    };
+    this.supabaseConfigOverride = cleaned;
+    this.supabaseClient = null;
+    this.supabaseClientSig = '';
+    if (typeof window !== 'undefined') {
+      if (!cleaned.url && !cleaned.anonKey) {
+        window.localStorage.removeItem(SUPABASE_CONFIG_KEY);
+      } else {
+        window.localStorage.setItem(SUPABASE_CONFIG_KEY, JSON.stringify(cleaned));
+      }
+    }
+  }
+
+  hasSupabaseConfigured(): boolean {
+    return isSupabaseConfigured(this.getSupabaseConfig());
   }
 
   getTurnConfig(): TurnConfig {
@@ -568,6 +656,401 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     }
   }
 
+  private async destroySupabaseChannel() {
+    if (this.supabaseChannel && this.supabaseClient) {
+      try {
+        await this.supabaseChannel.untrack();
+      } catch {
+        // ignore
+      }
+      try {
+        await this.supabaseClient.removeChannel(this.supabaseChannel);
+      } catch {
+        // ignore
+      }
+    }
+    this.supabaseChannel = null;
+  }
+
+  private async getSupabaseClient(): Promise<SupabaseClient> {
+    const { url, anonKey } = resolveSupabaseConfig(this.getSupabaseConfig());
+    if (!url || !anonKey) {
+      throw new Error(
+        'Supabase is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local or Connection Settings.'
+      );
+    }
+    const sig = `${url}|${anonKey}`;
+    if (this.supabaseClient && this.supabaseClientSig === sig) {
+      return this.supabaseClient;
+    }
+    const { createClient } = await import('@supabase/supabase-js');
+    this.supabaseClient = createClient(url, anonKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+      realtime: {
+        params: {
+          eventsPerSecond: 20,
+        },
+      },
+    });
+    this.supabaseClientSig = sig;
+    return this.supabaseClient;
+  }
+
+  private sendSupabaseBroadcast(payload: Record<string, unknown>) {
+    if (!this.supabaseChannel) return;
+    void this.supabaseChannel.send({
+      type: 'broadcast',
+      event: 'pk_msg',
+      payload,
+    });
+  }
+
+  private broadcastHostRoom(payload: Record<string, unknown>, excludePlayerId?: string) {
+    if (this.getTransportMode() === 'supabase') {
+      this.sendSupabaseBroadcast(payload);
+      return;
+    }
+    this.broadcastP2P(payload, excludePlayerId);
+  }
+
+  private handleHostPlayerExit(playerId: string, forceRemove: boolean) {
+    const room = this.currentRoom;
+    if (!room) return;
+    if (forceRemove || room.status === 'waiting') {
+      room.players = room.players.filter((p) => p.id !== playerId);
+    } else {
+      const player = room.players.find((p) => p.id === playerId);
+      if (player) player.connected = false;
+    }
+    this.broadcastHostRoom({ type: 'room_updated', room });
+    this.emit({ type: 'room_updated', room: { ...room, players: [...room.players] } });
+  }
+
+  private handleHostSupabaseMessage(raw: Record<string, unknown>) {
+    const room = this.currentRoom;
+    if (!room || !this.isHost()) return;
+    const senderId = String(raw.fromPlayerId || raw.playerId || '');
+    if (!senderId || senderId === this.getLocalPlayerId()) return;
+
+    if (raw.type === 'hello_join') {
+      const guestName = String(raw.name || 'Player').trim().slice(0, 24) || 'Player';
+      const guestAvatar = String(raw.avatar || 'avatar-2');
+      const existing = room.players.find((p) => p.id === senderId);
+
+      if (!existing && room.status !== 'waiting') {
+        this.sendSupabaseBroadcast({
+          type: 'error',
+          targetPlayerId: senderId,
+          message: 'This match is already in progress.',
+        });
+        return;
+      }
+      if (!existing && room.players.length >= MAX_ROOM_PLAYERS) {
+        this.sendSupabaseBroadcast({
+          type: 'error',
+          targetPlayerId: senderId,
+          message: 'Room is full (maximum 8 players).',
+        });
+        return;
+      }
+
+      if (existing) {
+        existing.name = guestName;
+        existing.avatar = guestAvatar;
+        existing.connected = true;
+      } else {
+        const duplicateName = room.players.some(
+          (p) => p.name.trim().toLowerCase() === guestName.toLowerCase()
+        );
+        const uniqueName = duplicateName
+          ? `${guestName.slice(0, 20)} (${room.players.length + 1})`
+          : guestName;
+        room.players.push({
+          id: senderId,
+          profileId: null,
+          name: uniqueName,
+          avatar: guestAvatar,
+          playerType: 'human',
+          totalScore: 0,
+          ready: false,
+          connected: true,
+        });
+      }
+
+      this.sendSupabaseBroadcast({
+        type: 'room_joined',
+        targetPlayerId: senderId,
+        playerId: senderId,
+        room,
+      });
+      this.sendSupabaseBroadcast({ type: 'room_updated', room });
+      this.emit({ type: 'room_updated', room: { ...room, players: [...room.players] } });
+
+      if (room.status === 'in_progress') {
+        this.emit({ type: 'sync_requested', playerId: senderId });
+      }
+      return;
+    }
+
+    if (raw.type === 'set_ready') {
+      const player = room.players.find((p) => p.id === senderId);
+      if (!player) return;
+      player.ready = Boolean(raw.ready);
+      this.sendSupabaseBroadcast({ type: 'room_updated', room });
+      this.emit({ type: 'room_updated', room: { ...room, players: [...room.players] } });
+      return;
+    }
+
+    if (raw.type === 'player_action') {
+      this.emit({
+        type: 'player_action',
+        fromPlayerId: senderId,
+        action: raw.action as OnlinePlayerAction,
+      });
+      return;
+    }
+
+    if (raw.type === 'leave_room') {
+      this.handleHostPlayerExit(senderId, true);
+    }
+  }
+
+  private subscribeChannel(channel: RealtimeChannel, timeoutMs = 10000): Promise<void> {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('Timed out connecting to Supabase Realtime.'));
+        }
+      }, timeoutMs);
+
+      channel.subscribe((status, err) => {
+        if (settled) return;
+        if (status === 'SUBSCRIBED') {
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          settled = true;
+          clearTimeout(timer);
+          reject(
+            new Error(
+              err instanceof Error
+                ? err.message
+                : `Supabase Realtime channel error (${status}).`
+            )
+          );
+        }
+      });
+    });
+  }
+
+  private async createSupabaseRoom(
+    hostName: string,
+    hostAvatar: string,
+    config?: Partial<OnlineRoomConfig>
+  ): Promise<OnlineRoomInfo> {
+    await this.destroySupabaseChannel();
+    this.setStatus('connecting', null);
+
+    try {
+      const client = await this.getSupabaseClient();
+      const hostPlayerId = this.getLocalPlayerId();
+      const cleanName = hostName.trim() || 'Host';
+
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const roomCode = generateClientRoomCode();
+        const channel = client.channel(`pk-room-${roomCode}`, {
+          config: {
+            broadcast: { self: false, ack: false },
+            presence: { key: hostPlayerId },
+          },
+        });
+
+        channel.on('broadcast', { event: 'pk_msg' }, ({ payload }) => {
+          if (payload && typeof payload === 'object') {
+            this.handleHostSupabaseMessage(payload as Record<string, unknown>);
+          }
+        });
+
+        channel.on('presence', { event: 'leave' }, ({ key }) => {
+          if (key && key !== hostPlayerId) {
+            this.handleHostPlayerExit(key, false);
+          }
+        });
+
+        await this.subscribeChannel(channel);
+        const presenceState = channel.presenceState<Record<string, unknown>>();
+        const existingHost = Object.values(presenceState).some((entries) =>
+          entries.some((entry) => entry?.isHost === true)
+        );
+        if (existingHost) {
+          await client.removeChannel(channel);
+          continue;
+        }
+
+        const newRoom: OnlineRoomInfo = {
+          roomCode,
+          hostPlayerId,
+          players: [
+            {
+              id: hostPlayerId,
+              profileId: null,
+              name: cleanName,
+              avatar: hostAvatar || 'avatar-1',
+              playerType: 'human',
+              totalScore: 0,
+              ready: true,
+              connected: true,
+            },
+          ],
+          config: {
+            totalRounds: config?.totalRounds ?? 8,
+            botCount: config?.botCount ?? 0,
+            guessingTimerSeconds: config?.guessingTimerSeconds ?? null,
+            activeCharacterIds: config?.activeCharacterIds ?? ['king', 'police', 'thief'],
+          },
+          status: 'waiting',
+        };
+
+        this.supabaseChannel = channel;
+        this.currentRoom = newRoom;
+        await channel.track({
+          playerId: hostPlayerId,
+          name: cleanName,
+          avatar: hostAvatar || 'avatar-1',
+          isHost: true,
+        });
+
+        this.saveRoomSession(roomCode, cleanName, hostAvatar);
+        this.setStatus('connected', null);
+        this.emit({ type: 'room_updated', room: newRoom });
+        return newRoom;
+      }
+
+      throw new Error('Unable to reserve a unique room code. Please try again.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create Supabase room.';
+      this.setStatus('error', msg);
+      throw new Error(msg);
+    }
+  }
+
+  private async joinSupabaseRoom(
+    roomCode: string,
+    playerName: string,
+    avatar: string
+  ): Promise<OnlineRoomInfo> {
+    const cleanCode = normalizeOnlineRoomCode(roomCode);
+    if (!cleanCode || cleanCode.length < 4) {
+      throw new Error('Please enter a valid 4–6 digit room code (e.g. 482915).');
+    }
+
+    await this.destroySupabaseChannel();
+    this.setStatus('connecting', null);
+
+    try {
+      const client = await this.getSupabaseClient();
+      const localId = this.getLocalPlayerId();
+      const cleanName = playerName.trim() || 'Player';
+      this.saveRoomSession(cleanCode, cleanName, avatar);
+
+      const channel = client.channel(`pk-room-${cleanCode}`, {
+        config: {
+          broadcast: { self: false, ack: false },
+          presence: { key: localId },
+        },
+      });
+
+      let settled = false;
+      let retryTimer: ReturnType<typeof setTimeout> | null = null;
+      let joinTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const joinedPromise = new Promise<OnlineRoomInfo>((resolve, reject) => {
+        const fail = (message: string) => {
+          if (settled) return;
+          settled = true;
+          if (retryTimer) clearTimeout(retryTimer);
+          if (joinTimer) clearTimeout(joinTimer);
+          void this.destroySupabaseChannel();
+          this.setStatus('error', message);
+          reject(new Error(message));
+        };
+
+        joinTimer = setTimeout(() => {
+          fail(`Room ${cleanCode} was not found or the Host is offline.`);
+        }, 9000);
+
+        channel.on('broadcast', { event: 'pk_msg' }, ({ payload }) => {
+          if (!payload || typeof payload !== 'object') return;
+          const msg = payload as Record<string, unknown>;
+          if (msg.targetPlayerId && String(msg.targetPlayerId) !== localId) {
+            return;
+          }
+
+          if (msg.type === 'room_joined' && !settled) {
+            settled = true;
+            if (retryTimer) clearTimeout(retryTimer);
+            if (joinTimer) clearTimeout(joinTimer);
+            const joinedRoom = msg.room as OnlineRoomInfo;
+            this.currentRoom = joinedRoom;
+            this.saveRoomSession(joinedRoom.roomCode, cleanName, avatar);
+            this.setStatus('connected', null);
+            this.emit({ type: 'room_updated', room: joinedRoom });
+            resolve(joinedRoom);
+            return;
+          }
+
+          if (msg.type === 'error' && !settled) {
+            fail(String(msg.message || 'Unable to join room.'));
+            return;
+          }
+
+          this.handleProtocolMessage(msg);
+        });
+
+        channel.on('presence', { event: 'leave' }, ({ key }) => {
+          if (this.currentRoom && key === this.currentRoom.hostPlayerId) {
+            this.setStatus('disconnected', 'Room Host left or disconnected.');
+          }
+        });
+      });
+
+      this.supabaseChannel = channel;
+      await this.subscribeChannel(channel);
+      await channel.track({
+        playerId: localId,
+        name: cleanName,
+        avatar: avatar || 'avatar-2',
+        isHost: false,
+      });
+
+      const helloPayload = {
+        type: 'hello_join',
+        fromPlayerId: localId,
+        playerId: localId,
+        name: cleanName,
+        avatar: avatar || 'avatar-2',
+      };
+      this.sendSupabaseBroadcast(helloPayload);
+      retryTimer = setTimeout(() => {
+        if (!settled) {
+          this.sendSupabaseBroadcast(helloPayload);
+        }
+      }, 2000);
+
+      return await joinedPromise;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to join Supabase room.';
+      this.setStatus('error', msg);
+      throw new Error(msg);
+    }
+  }
+
   async connect(serverUrlOverride?: string): Promise<void> {
     if (serverUrlOverride !== undefined) {
       if (serverUrlOverride.trim() !== this.getServerUrl()) {
@@ -576,7 +1059,22 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
       this.setServerUrl(serverUrlOverride);
     }
 
-    if (this.getTransportMode() === 'p2p') {
+    const mode = this.getTransportMode();
+    if (mode === 'supabase') {
+      if (this.supabaseChannel) {
+        this.setStatus('connected', null);
+      } else if (!this.hasSupabaseConfigured()) {
+        this.setStatus(
+          'error',
+          'Supabase URL and Anon Key are required. Open Connection Settings to configure them.'
+        );
+      } else {
+        this.setStatus('disconnected', null);
+      }
+      return;
+    }
+
+    if (mode === 'p2p') {
       // PeerJS connects per-room on createRoom / joinRoom
       if (this.peer && !this.peer.destroyed && this.peer.open) {
         this.setStatus('connected', null);
@@ -1151,7 +1649,11 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     hostAvatar: string,
     config?: Partial<OnlineRoomConfig>
   ): Promise<OnlineRoomInfo> {
-    if (this.getTransportMode() === 'p2p') {
+    const mode = this.getTransportMode();
+    if (mode === 'supabase') {
+      return this.createSupabaseRoom(hostName, hostAvatar, config);
+    }
+    if (mode === 'p2p') {
       return this.createP2PRoom(hostName, hostAvatar, config);
     }
     await this.connect();
@@ -1174,7 +1676,11 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
     playerName: string,
     avatar: string
   ): Promise<OnlineRoomInfo> {
-    if (this.getTransportMode() === 'p2p') {
+    const mode = this.getTransportMode();
+    if (mode === 'supabase') {
+      return this.joinSupabaseRoom(roomCode, playerName, avatar);
+    }
+    if (mode === 'p2p') {
       return this.joinP2PRoom(roomCode, playerName, avatar);
     }
     const cleanCode = roomCode.trim().toUpperCase();
@@ -1198,7 +1704,22 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
 
   async leaveRoom(): Promise<void> {
     this.saveRoomSession(null);
-    if (this.getTransportMode() === 'p2p') {
+    const mode = this.getTransportMode();
+    if (mode === 'supabase') {
+      if (this.supabaseChannel) {
+        this.sendSupabaseBroadcast({
+          type: 'leave_room',
+          fromPlayerId: this.getLocalPlayerId(),
+        });
+      }
+      await this.destroySupabaseChannel();
+      this.currentRoom = null;
+      this.setStatus('disconnected', null);
+      this.emit({ type: 'room_updated', room: null });
+      return;
+    }
+
+    if (mode === 'p2p') {
       if (this.hostConn?.open) {
         try {
           this.hostConn.send({ type: 'leave_room' });
@@ -1221,7 +1742,19 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   }
 
   async setReady(ready: boolean): Promise<void> {
-    if (this.getTransportMode() === 'p2p') {
+    const mode = this.getTransportMode();
+    if (mode === 'supabase') {
+      if (!this.supabaseChannel) {
+        throw new Error('Not connected to Supabase room.');
+      }
+      this.sendSupabaseBroadcast({
+        type: 'set_ready',
+        fromPlayerId: this.getLocalPlayerId(),
+        ready,
+      });
+      return;
+    }
+    if (mode === 'p2p') {
       if (!this.hostConn?.open) {
         throw new Error('Not connected to the Room Host.');
       }
@@ -1232,7 +1765,8 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   }
 
   async updateRoomConfig(config: Partial<OnlineRoomConfig>): Promise<void> {
-    if (this.getTransportMode() === 'p2p') {
+    const mode = this.getTransportMode();
+    if (mode === 'supabase' || mode === 'p2p') {
       if (!this.isHost() || !this.currentRoom) return;
       this.currentRoom = {
         ...this.currentRoom,
@@ -1241,7 +1775,7 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
           ...config,
         },
       };
-      this.broadcastP2P({ type: 'room_updated', room: this.currentRoom });
+      this.broadcastHostRoom({ type: 'room_updated', room: this.currentRoom });
       this.emit({ type: 'room_updated', room: this.currentRoom });
       return;
     }
@@ -1249,14 +1783,15 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   }
 
   async startGame(): Promise<void> {
-    if (this.getTransportMode() === 'p2p') {
+    const mode = this.getTransportMode();
+    if (mode === 'supabase' || mode === 'p2p') {
       if (!this.isHost() || !this.currentRoom) return;
       this.currentRoom = {
         ...this.currentRoom,
         status: 'in_progress',
       };
-      this.broadcastP2P({ type: 'room_updated', room: this.currentRoom });
-      this.broadcastP2P({ type: 'game_started', room: this.currentRoom });
+      this.broadcastHostRoom({ type: 'room_updated', room: this.currentRoom });
+      this.broadcastHostRoom({ type: 'game_started', room: this.currentRoom });
       this.emit({ type: 'room_updated', room: this.currentRoom });
       return;
     }
@@ -1264,7 +1799,8 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   }
 
   async resetToLobby(): Promise<void> {
-    if (this.getTransportMode() === 'p2p') {
+    const mode = this.getTransportMode();
+    if (mode === 'supabase' || mode === 'p2p') {
       if (!this.isHost() || !this.currentRoom) return;
       this.currentRoom = {
         ...this.currentRoom,
@@ -1274,7 +1810,7 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
           ready: p.id === this.currentRoom!.hostPlayerId,
         })),
       };
-      this.broadcastP2P({ type: 'room_updated', room: this.currentRoom });
+      this.broadcastHostRoom({ type: 'room_updated', room: this.currentRoom });
       this.emit({ type: 'room_updated', room: this.currentRoom });
       return;
     }
@@ -1290,8 +1826,25 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
 
     const localId = this.getLocalPlayerId();
     const guests = this.currentRoom.players.filter((p) => p.id !== localId);
+    const mode = this.getTransportMode();
 
-    if (this.getTransportMode() === 'p2p') {
+    if (mode === 'supabase') {
+      if (fullState.currentPhase === 'GAME_COMPLETED') {
+        this.currentRoom.status = 'completed';
+      }
+      for (const guest of guests) {
+        if (targetPlayerId && guest.id !== targetPlayerId) continue;
+        this.sendSupabaseBroadcast({
+          type: 'game_state',
+          targetPlayerId: guest.id,
+          state: sanitizeGameStateForGuest(fullState, guest.id),
+          result: fullState.currentPhase === 'GAME_COMPLETED' ? result ?? null : null,
+        });
+      }
+      return;
+    }
+
+    if (mode === 'p2p') {
       if (fullState.currentPhase === 'GAME_COMPLETED') {
         this.currentRoom.status = 'completed';
       }
@@ -1323,7 +1876,19 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   }
 
   async sendAction(action: OnlinePlayerAction): Promise<void> {
-    if (this.getTransportMode() === 'p2p') {
+    const mode = this.getTransportMode();
+    if (mode === 'supabase') {
+      if (!this.supabaseChannel) {
+        throw new Error('Not connected to Supabase room.');
+      }
+      this.sendSupabaseBroadcast({
+        type: 'player_action',
+        fromPlayerId: this.getLocalPlayerId(),
+        action,
+      });
+      return;
+    }
+    if (mode === 'p2p') {
       if (!this.hostConn?.open) {
         throw new Error('Not connected to the Room Host.');
       }
@@ -1348,6 +1913,7 @@ class HybridOnlineTransport implements OnlineMultiplayerTransport {
   }
 
   async disconnect(): Promise<void> {
+    await this.destroySupabaseChannel();
     this.destroyPeer();
     this.clearHeartbeat();
     if (this.ws) {

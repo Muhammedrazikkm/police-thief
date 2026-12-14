@@ -68,6 +68,9 @@ export default function OnlineMultiplayerPage() {
   const [selectedAvatar, setSelectedAvatar] = useState(AVATAR_OPTIONS[0]!.id);
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [serverUrlInput, setServerUrlInput] = useState('');
+  const [supabaseUrlInput, setSupabaseUrlInput] = useState('');
+  const [supabaseAnonKeyInput, setSupabaseAnonKeyInput] = useState('');
+  const [supabaseActive, setSupabaseActive] = useState(false);
   const [turnApiUrlInput, setTurnApiUrlInput] = useState('');
   const [turnUrlInput, setTurnUrlInput] = useState('');
   const [turnUsernameInput, setTurnUsernameInput] = useState('');
@@ -94,6 +97,10 @@ export default function OnlineMultiplayerPage() {
 
   useEffect(() => {
     setServerUrlInput(onlineTransport.getServerUrl());
+    const savedSupabase = onlineTransport.getSupabaseConfig();
+    setSupabaseUrlInput(savedSupabase.url ?? '');
+    setSupabaseAnonKeyInput(savedSupabase.anonKey ?? '');
+    setSupabaseActive(onlineTransport.hasSupabaseConfigured());
     const savedTurn = onlineTransport.getTurnConfig();
     setTurnApiUrlInput(savedTurn.turnApiUrl ?? '');
     setTurnUrlInput(savedTurn.turnUrl ?? '');
@@ -148,6 +155,21 @@ export default function OnlineMultiplayerPage() {
         // Error handled by status event
       });
     }
+  };
+
+  const handleSaveSupabaseConfig = () => {
+    onlineTransport.setSupabaseConfig({
+      url: supabaseUrlInput,
+      anonKey: supabaseAnonKeyInput,
+    });
+    const active = onlineTransport.hasSupabaseConfigured();
+    setSupabaseActive(active);
+    setErrorMsg(null);
+    setStatusMsg(
+      active
+        ? 'Supabase Realtime credentials saved. Ready to create or join rooms!'
+        : 'Supabase override cleared.'
+    );
   };
 
   const handleSaveTurnConfig = () => {
@@ -339,32 +361,46 @@ export default function OnlineMultiplayerPage() {
               <div className="flex items-center gap-2">
                 <Badge
                   variant={
-                    connStatus === 'connected' || (transportMode === 'p2p' && connStatus === 'disconnected')
+                    connStatus === 'connected' ||
+                    (transportMode === 'supabase' && supabaseActive && connStatus === 'disconnected') ||
+                    (transportMode === 'p2p' && connStatus === 'disconnected')
                       ? 'success'
                       : connStatus === 'connecting'
                         ? 'warning'
                         : 'danger'
                   }
                 >
-                  {connStatus === 'connected' || (transportMode === 'p2p' && connStatus === 'disconnected') ? (
+                  {connStatus === 'connected' ||
+                  (transportMode === 'supabase' && supabaseActive && connStatus === 'disconnected') ||
+                  (transportMode === 'p2p' && connStatus === 'disconnected') ? (
                     <Wifi className="h-3 w-3" />
                   ) : (
                     <WifiOff className="h-3 w-3" />
                   )}
                   <span>
-                    {transportMode === 'p2p'
+                    {transportMode === 'supabase'
                       ? connStatus === 'connected'
-                        ? 'P2P Connected'
+                        ? 'Supabase Connected'
                         : connStatus === 'connecting'
-                          ? 'Connecting P2P...'
+                          ? 'Connecting Supabase...'
                           : connStatus === 'error'
-                            ? 'P2P Error'
-                            : 'WebRTC P2P Ready'
-                      : connStatus === 'connected'
-                        ? 'Server Connected'
-                        : connStatus === 'connecting'
-                          ? 'Connecting...'
-                          : 'Server Disconnected'}
+                            ? 'Supabase Error'
+                            : supabaseActive
+                              ? 'Supabase Ready'
+                              : 'Supabase Setup Needed'
+                      : transportMode === 'p2p'
+                        ? connStatus === 'connected'
+                          ? 'P2P Connected'
+                          : connStatus === 'connecting'
+                            ? 'Connecting P2P...'
+                            : connStatus === 'error'
+                              ? 'P2P Error'
+                              : 'WebRTC P2P Ready'
+                        : connStatus === 'connected'
+                          ? 'Server Connected'
+                          : connStatus === 'connecting'
+                            ? 'Connecting...'
+                            : 'Server Disconnected'}
                   </span>
                 </Badge>
                 <Button
@@ -390,20 +426,32 @@ export default function OnlineMultiplayerPage() {
                   <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     Connection Mode
                   </div>
-                  {transportMode === 'p2p' && (
+                  {transportMode === 'supabase' ? (
+                    <Badge variant={supabaseActive ? 'success' : 'warning'}>
+                      {supabaseActive ? 'Supabase Realtime Active' : 'Needs URL & Anon Key'}
+                    </Badge>
+                  ) : transportMode === 'p2p' ? (
                     <Badge variant={turnActive ? 'success' : 'warning'}>
                       {turnActive ? 'TURN Relay Active' : 'STUN Only (Same Network)'}
                     </Badge>
-                  )}
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={transportMode === 'supabase' ? 'default' : 'outline'}
+                    onClick={() => void handleSwitchTransport('supabase')}
+                  >
+                    Supabase Realtime (Recommended)
+                  </Button>
                   <Button
                     type="button"
                     size="sm"
                     variant={transportMode === 'p2p' ? 'default' : 'outline'}
                     onClick={() => void handleSwitchTransport('p2p')}
                   >
-                    Direct P2P (WebRTC • No Server Needed)
+                    Direct P2P (WebRTC)
                   </Button>
                   <Button
                     type="button"
@@ -415,7 +463,30 @@ export default function OnlineMultiplayerPage() {
                   </Button>
                 </div>
 
-                {transportMode === 'ws' ? (
+                {transportMode === 'supabase' ? (
+                  <div className="space-y-3 pt-1">
+                    <p className="text-[11px] text-muted-foreground">
+                      Works reliably across mobile 4G/5G and Wi-Fi using Supabase Realtime Broadcast + Presence (no database tables needed).
+                    </p>
+                    <div className="space-y-2">
+                      <Input
+                        value={supabaseUrlInput}
+                        onChange={(e) => setSupabaseUrlInput(e.target.value)}
+                        placeholder="Supabase Project URL (https://xxxxx.supabase.co)"
+                        className="font-mono text-xs"
+                      />
+                      <Input
+                        value={supabaseAnonKeyInput}
+                        onChange={(e) => setSupabaseAnonKeyInput(e.target.value)}
+                        placeholder="Supabase Anon Public Key (eyJ... or sb_publishable_...)"
+                        className="font-mono text-xs"
+                      />
+                      <Button type="button" size="sm" variant="outline" onClick={handleSaveSupabaseConfig}>
+                        Save Supabase Settings
+                      </Button>
+                    </div>
+                  </div>
+                ) : transportMode === 'ws' ? (
                   <>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <Input
